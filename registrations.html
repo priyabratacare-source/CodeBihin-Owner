@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Registration Requests — CodeBihin Owner</title>
+  <link rel="icon" href="assets/logo.svg" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar"></aside>
+    <div class="main-area">
+      <header class="topbar" id="topbar"></header>
+      <main class="content">
+        <div class="card">
+          <div class="toolbar">
+            <input id="search-input" class="input" placeholder="Search by name, email, or packet…" />
+            <select id="status-filter">
+              <option value="PENDING_APPROVAL">Pending Approval</option>
+              <option value="ALL">All Requests</option>
+              <option value="APPROVED">Approved</option>
+              <option value="REJECTED">Rejected</option>
+            </select>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>User</th><th>Email</th><th>Mobile (Masked)</th><th>Verified</th><th>Status</th><th>Submitted</th><th>Actions</th></tr></thead>
+              <tbody id="reg-tbody"><tr><td colspan="7" class="empty-state">Loading…</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+  <script type="module" src="js/pages/registrations.js"></script>
+</body>
+</html>

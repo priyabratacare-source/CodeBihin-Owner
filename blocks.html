@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Account Block Management — CodeBihin Owner</title>
+  <link rel="icon" href="assets/logo.svg" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar"></aside>
+    <div class="main-area">
+      <header class="topbar" id="topbar"></header>
+      <main class="content">
+        <div class="grid-split">
+          <section class="card">
+            <div class="card-header"><h2>Active & Historical Account Blocks</h2></div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>User</th><th>Action / State</th><th>Reason</th><th>Admin</th><th>Updated</th><th>Action</th></tr></thead>
+                <tbody id="blocks-tbody"><tr><td colspan="6" class="empty-state">Loading…</td></tr></tbody>
+              </table>
+            </div>
+          </section>
+          <aside class="card">
+            <div class="card-header"><h2>Block / Suspend Account</h2></div>
+            <div class="form-field">
+              <label>Select User</label>
+              <select id="block-user-select"><option value="">Loading users…</option></select>
+            </div>
+            <div class="form-field">
+              <label>Action</label>
+              <select id="block-action-select">
+                <option value="BLOCK">Block Account (Revoke tokens)</option>
+                <option value="SUSPEND">Suspend Account</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label>Reason</label>
+              <textarea id="block-reason" rows="3" placeholder="Policy violation, spam, etc."></textarea>
+            </div>
+            <button id="apply-block-btn" class="btn btn-danger" style="width:100%">Apply Restriction</button>
+          </aside>
+        </div>
+      </main>
+    </div>
+  </div>
+  <script type="module" src="js/pages/blocks.js"></script>
+</body>
+</html>

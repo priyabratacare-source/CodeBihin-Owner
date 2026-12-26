@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>System Settings — CodeBihin Owner</title>
+  <link rel="icon" href="assets/logo.svg" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar"></aside>
+    <div class="main-area">
+      <header class="topbar" id="topbar"></header>
+      <main class="content">
+        <div class="card" style="max-width:720px">
+          <div class="card-header"><h2>Registration & Platform Controls</h2></div>
+          <div class="toggle-row">
+            <div>
+              <strong>Require Owner Approval</strong>
+              <div class="desc">Default ON. When disabled, eligible new accounts become APPROVED automatically. Existing BLOCKED/SUSPENDED/REJECTED accounts are never auto-approved.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="opt-requireApproval" /><span class="slider"></span></label>
+          </div>
+          <div class="toggle-row">
+            <div>
+              <strong>Registration Availability</strong>
+              <div class="desc">Allow new users to register on CodeBihin Android.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="opt-registrationEnabled" /><span class="slider"></span></label>
+          </div>
+          <div class="toggle-row">
+            <div>
+              <strong>Messaging Availability</strong>
+              <div class="desc">Enable or temporarily pause message sending across the platform.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="opt-messagingEnabled" /><span class="slider"></span></label>
+          </div>
+          <div class="toggle-row">
+            <div>
+              <strong>Maintenance Mode</strong>
+              <div class="desc">Temporarily lock protected app access with a maintenance notice.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="opt-maintenanceMode" /><span class="slider"></span></label>
+          </div>
+          <div style="margin-top:20px;display:flex;justify-content:flex-end">
+            <button id="save-settings-btn" class="btn btn-primary">Save Settings</button>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+  <script type="module" src="js/pages/settings.js"></script>
+</body>
+</html>

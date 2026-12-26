@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CodeBihin Owner Control</title>
+  <link rel="icon" href="assets/logo.svg" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div class="auth-page">
+    <div class="auth-card">
+      <img src="assets/logo.svg" alt="CodeBihin" />
+      <h1>CodeBihin Owner</h1>
+      <p>Checking authorization…</p>
+    </div>
+  </div>
+  <script type="module">
+    import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+    import { auth, verifyOwnerClaims } from "./js/auth-guard.js";
+    onAuthStateChanged(auth, async (user) => {
+      if (!user) { location.replace("login.html"); return; }
+      const check = await verifyOwnerClaims(user);
+      location.replace(check.ok ? "dashboard.html" : "login.html?denied=1");
+    });
+  </script>
+</body>
+</html>

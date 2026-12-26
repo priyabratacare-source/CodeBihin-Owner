@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Security Logs & DB Overview — CodeBihin Owner</title>
+  <link rel="icon" href="assets/logo.svg" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar"></aside>
+    <div class="main-area">
+      <header class="topbar" id="topbar"></header>
+      <main class="content">
+        <div class="kpi-grid" id="db-overview-grid"></div>
+        <div class="card">
+          <div class="card-header">
+            <h2>Immutable Audit & Security Logs</h2>
+            <input id="log-filter" class="input" style="max-width:260px" placeholder="Filter action or UID…" />
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Timestamp</th><th>Action</th><th>Actor</th><th>Target</th><th>Reason</th></tr></thead>
+              <tbody id="logs-tbody"><tr><td colspan="5" class="empty-state">Loading logs…</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+  <script type="module" src="js/pages/security.js"></script>
+</body>
+</html>

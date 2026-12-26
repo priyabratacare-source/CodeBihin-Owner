@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dashboard — CodeBihin Owner</title>
+  <link rel="icon" href="assets/logo.svg" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar"></aside>
+    <div class="main-area">
+      <header class="topbar" id="topbar"></header>
+      <main class="content">
+        <div class="kpi-grid" id="kpi-grid"></div>
+        <div class="grid-split">
+          <section class="card">
+            <div class="card-header">
+              <h2>Pending Registrations <span class="status-pill status-PENDING_APPROVAL" id="pending-pill">0</span></h2>
+              <a href="registrations.html" class="btn btn-sm">View all</a>
+            </div>
+            <div id="pending-list"><div class="empty-state">Loading registration requests…</div></div>
+          </section>
+          <aside class="card">
+            <div class="card-header">
+              <h2>Platform Summary</h2>
+              <a href="settings.html" class="btn btn-primary btn-sm">Manage</a>
+            </div>
+            <div id="summary-panel"><div class="empty-state">Loading…</div></div>
+          </aside>
+        </div>
+      </main>
+    </div>
+  </div>
+  <script type="module" src="js/pages/dashboard.js"></script>
+</body>
+</html>

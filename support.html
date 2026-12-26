@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Support Inbox — CodeBihin Owner</title>
+  <link rel="icon" href="assets/logo.svg" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar"></aside>
+    <div class="main-area">
+      <header class="topbar" id="topbar"></header>
+      <main class="content">
+        <div class="ticket-layout">
+          <section class="card" style="padding:0;overflow:hidden">
+            <div style="padding:14px;border-bottom:1px solid #edf1f7">
+              <select id="ticket-filter">
+                <option value="ALL">All Tickets</option>
+                <option value="OPEN">Open</option>
+                <option value="IN_PROGRESS">In Progress</option>
+                <option value="RESOLVED">Resolved</option>
+                <option value="CLOSED">Closed</option>
+              </select>
+            </div>
+            <div id="ticket-list"><div class="empty-state">Loading tickets…</div></div>
+          </section>
+          <section class="card" id="ticket-detail">
+            <div class="empty-state">Select a support ticket to read and reply through Firestore.</div>
+          </section>
+        </div>
+      </main>
+    </div>
+  </div>
+  <script type="module" src="js/pages/support.js"></script>
+</body>
+</html>

@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>User Contact Restrictions — CodeBihin Owner</title>
+  <link rel="icon" href="assets/logo.svg" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar"></aside>
+    <div class="main-area">
+      <header class="topbar" id="topbar"></header>
+      <main class="content">
+        <div class="grid-split">
+          <section class="card">
+            <div class="card-header"><h2>Mutual Contact Restrictions (User A ↔ User B)</h2></div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Pair</th><th>Status</th><th>Reason</th><th>Updated</th><th>Action</th></tr></thead>
+                <tbody id="restrictions-tbody"><tr><td colspan="5" class="empty-state">Loading…</td></tr></tbody>
+              </table>
+            </div>
+          </section>
+          <aside class="card">
+            <div class="card-header"><h2>Apply Mutual Restriction</h2></div>
+            <p style="color:#64748b;font-size:12.5px;margin-top:0">Prevents User A and User B from contacting each other in both directions.</p>
+            <div class="form-field"><label>User A</label><select id="user-a-select"><option value="">Select user…</option></select></div>
+            <div class="form-field"><label>User B</label><select id="user-b-select"><option value="">Select user…</option></select></div>
+            <div class="form-field"><label>Reason</label><textarea id="restriction-reason" rows="3" placeholder="Enter reason for mutual restriction"></textarea></div>
+            <button id="apply-restriction-btn" class="btn btn-primary" style="width:100%">Apply Mutual Restriction</button>
+          </aside>
+        </div>
+      </main>
+    </div>
+  </div>
+  <script type="module" src="js/pages/restrictions.js"></script>
+</body>
+</html>
