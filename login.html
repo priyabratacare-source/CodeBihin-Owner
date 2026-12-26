@@ -91,7 +91,9 @@
           ? "missing server-issued owner: true claim"
           : !details.isVerified
             ? "email address is not verified"
-            : "not the authorized owner account";
+            : details.hasAdminDoc === false
+              ? "owner database record not found or inactive"
+              : "not the authorized owner account";
         deniedDetail.textContent = `Signed in as ${details.email} (${reason}).`;
       }
     }

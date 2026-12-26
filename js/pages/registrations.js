@@ -1,5 +1,6 @@
-import { collection, query, orderBy, limit, getDocs } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
-import { db, requireOwnerSession, callBackend } from "../auth-guard.js";
+import { collection, query, limit, getDocs } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import { db, requireOwnerSession } from "../auth-guard.js";
+import { approveRegistration, rejectRegistration } from "../owner-api.js";
 import { renderShell, escapeHtml, formatDate, showToast, confirmDialog } from "../layout.js";
 
 let allRows = [];
@@ -38,29 +39,24 @@ function render() {
 
   tbody.querySelectorAll("[data-approve]").forEach((btn) => {
     btn.onclick = async () => {
-      try {
-        await callBackend("adminApproveRegistration", { targetUid: btn.dataset.approve });
-        showToast("Account approved.", "success");
-        await loadData();
-      } catch (e) { showToast(e.message, "error"); }
+      try { await approveRegistration(btn.dataset.approve); showToast("Account approved.", "success"); await loadData(); }
+      catch (e) { showToast(e.message, "error"); }
     };
   });
   tbody.querySelectorAll("[data-reject]").forEach((btn) => {
     btn.onclick = async () => {
       const res = await confirmDialog({ title: "Reject Registration", message: "Reject this request?", confirmLabel: "Reject", danger: true, askReason: true });
       if (!res) return;
-      try {
-        await callBackend("adminRejectRegistration", { targetUid: btn.dataset.reject, reason: res.reason });
-        showToast("Account rejected.", "success");
-        await loadData();
-      } catch (e) { showToast(e.message, "error"); }
+      try { await rejectRegistration(btn.dataset.reject, res.reason); showToast("Account rejected.", "success"); await loadData(); }
+      catch (e) { showToast(e.message, "error"); }
     };
   });
 }
 
 async function loadData() {
-  const snap = await getDocs(query(collection(db, "registrationRequests"), orderBy("submittedAt", "desc"), limit(200)));
+  const snap = await getDocs(query(collection(db, "registrationRequests"), limit(200)));
   allRows = snap.docs.map((d) => ({ uid: d.id, ...d.data() }));
+  allRows.sort((a, b) => (b.submittedAt?.toMillis?.() || 0) - (a.submittedAt?.toMillis?.() || 0));
   render();
 }
 

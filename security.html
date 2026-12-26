@@ -16,13 +16,13 @@
         <div class="kpi-grid" id="db-overview-grid"></div>
         <div class="card">
           <div class="card-header">
-            <h2>Immutable Audit & Security Logs</h2>
-            <input id="log-filter" class="input" style="max-width:260px" placeholder="Filter action or UID…" />
+            <h2>Immutable Audit & Security Logs (with IP Address)</h2>
+            <input id="log-filter" class="input" style="max-width:280px" placeholder="Filter action, IP, email, or UID…" />
           </div>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>Timestamp</th><th>Action</th><th>Actor</th><th>Target</th><th>Reason</th></tr></thead>
-              <tbody id="logs-tbody"><tr><td colspan="5" class="empty-state">Loading logs…</td></tr></tbody>
+              <thead><tr><th>Timestamp</th><th>Action</th><th>Actor</th><th>IP Address</th><th>Target</th><th>Reason</th></tr></thead>
+              <tbody id="logs-tbody"><tr><td colspan="6" class="empty-state">Loading logs…</td></tr></tbody>
             </table>
           </div>
         </div>

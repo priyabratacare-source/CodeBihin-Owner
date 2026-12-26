@@ -1,5 +1,6 @@
-import { collection, query, orderBy, limit, getDocs } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
-import { db, requireOwnerSession, callBackend } from "../auth-guard.js";
+import { collection, query, limit, getDocs } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import { db, requireOwnerSession } from "../auth-guard.js";
+import { replySupportTicket, updateTicketStatus } from "../owner-api.js";
 import { renderShell, escapeHtml, formatDate, showToast } from "../layout.js";
 
 let tickets = [];
@@ -34,9 +35,9 @@ async function selectTicket(id) {
   const detailEl = document.getElementById("ticket-detail");
   if (!ticket) return;
 
-  const repliesSnap = await getDocs(query(collection(db, "supportTickets", id, "replies"), orderBy("createdAt", "asc")));
-  const repliesHtml = repliesSnap.docs.map((d) => {
-    const r = d.data();
+  const repliesSnap = await getDocs(collection(db, "supportTickets", id, "replies"));
+  const sortedReplies = repliesSnap.docs.map((d) => d.data()).sort((a, b) => (a.createdAt?.toMillis?.() || 0) - (b.createdAt?.toMillis?.() || 0));
+  const repliesHtml = sortedReplies.map((r) => {
     const isOwner = r.senderRole === "OWNER";
     return `
       <div class="msg-bubble ${isOwner ? "owner" : ""}">
@@ -62,7 +63,7 @@ async function selectTicket(id) {
     </div>
     ${repliesHtml}
     <div class="form-field" style="margin-top:16px">
-      <label>Reply via Firestore (no SMTP/email)</label>
+      <label>Reply via Firestore (free, no SMTP/email)</label>
       <textarea id="reply-text" rows="3" placeholder="Write your reply to the user…"></textarea>
     </div>
     <div class="btn-group">
@@ -72,7 +73,7 @@ async function selectTicket(id) {
 
   document.getElementById("status-update").onchange = async (e) => {
     try {
-      await callBackend("adminUpdateTicketStatus", { ticketId: id, status: e.target.value });
+      await updateTicketStatus(id, e.target.value);
       ticket.status = e.target.value;
       renderList();
       showToast("Ticket status updated.", "success");
@@ -84,7 +85,7 @@ async function selectTicket(id) {
     if (!message) return;
     try {
       const status = document.getElementById("status-update").value;
-      await callBackend("adminReplySupportTicket", { ticketId: id, message, status });
+      await replySupportTicket(id, message, status);
       showToast("Reply sent.", "success");
       await loadTickets();
       await selectTicket(id);
@@ -93,8 +94,9 @@ async function selectTicket(id) {
 }
 
 async function loadTickets() {
-  const snap = await getDocs(query(collection(db, "supportTickets"), orderBy("updatedAt", "desc"), limit(150)));
+  const snap = await getDocs(query(collection(db, "supportTickets"), limit(150)));
   tickets = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  tickets.sort((a, b) => (b.updatedAt?.toMillis?.() || 0) - (a.updatedAt?.toMillis?.() || 0));
   renderList();
 }
 

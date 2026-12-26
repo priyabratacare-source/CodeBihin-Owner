@@ -1,0 +1,661 @@
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  getCountFromServer,
+  addDoc,
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  query,
+  where,
+  writeBatch,
+  serverTimestamp,
+  Timestamp,
+} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import { db, auth, writeAuditLog } from "./auth-guard.js";
+
+function sortedPairId(uidA, uidB) {
+  return [String(uidA), String(uidB)].sort().join("_");
+}
+
+async function safeCount(q) {
+  try {
+    const snap = await getCountFromServer(q);
+    return snap.data().count || 0;
+  } catch {
+    return 0;
+  }
+}
+
+export async function getDashboardStats() {
+  const [
+    totalUsers,
+    approvedUsers,
+    pendingRegistrations,
+    blockedAccounts,
+    suspendedAccounts,
+    totalConversations,
+    openSupportTickets,
+    activeRestrictions,
+    phonePacketBuckets,
+    backupRecords,
+    scheduledNotifications,
+    autoNotifications,
+    sentNotifications,
+  ] = await Promise.all([
+    safeCount(collection(db, "users")),
+    safeCount(query(collection(db, "users"), where("accountStatus", "==", "APPROVED"))),
+    safeCount(query(collection(db, "users"), where("accountStatus", "==", "PENDING_APPROVAL"))),
+    safeCount(query(collection(db, "users"), where("accountStatus", "==", "BLOCKED"))),
+    safeCount(query(collection(db, "users"), where("accountStatus", "==", "SUSPENDED"))),
+    safeCount(collection(db, "conversations")),
+    safeCount(query(collection(db, "supportTickets"), where("status", "in", ["OPEN", "IN_PROGRESS"]))),
+    safeCount(query(collection(db, "adminContactRestrictions"), where("active", "==", true))),
+    safeCount(collection(db, "phonePackets")),
+    safeCount(collection(db, "backupRecords")),
+    safeCount(query(collection(db, "notifications"), where("status", "==", "SCHEDULED"))),
+    safeCount(query(collection(db, "notifications"), where("mode", "==", "AUTO"), where("status", "==", "ACTIVE"))),
+    safeCount(query(collection(db, "notifications"), where("status", "==", "SENT"))),
+  ]);
+
+  return {
+    totalUsers,
+    approvedUsers,
+    pendingRegistrations,
+    blockedAccounts,
+    suspendedAccounts,
+    totalConversations,
+    openSupportTickets,
+    activeRestrictions,
+    phonePacketBuckets,
+    backupRecords,
+    scheduledNotifications,
+    autoNotifications,
+    sentNotifications,
+  };
+}
+
+export async function approveRegistration(targetUid) {
+  const owner = auth.currentUser;
+  const batch = writeBatch(db);
+  batch.set(
+    doc(db, "users", targetUid),
+    {
+      accountStatus: "APPROVED",
+      approvedAt: serverTimestamp(),
+      approvedByUid: owner.uid,
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
+  batch.set(
+    doc(db, "publicProfiles", targetUid),
+    { accountStatus: "APPROVED", updatedAt: serverTimestamp() },
+    { merge: true }
+  );
+  batch.set(
+    doc(db, "registrationRequests", targetUid),
+    {
+      status: "APPROVED",
+      reviewedByUid: owner.uid,
+      reviewedByEmail: owner.email || "",
+      reviewedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
+  await batch.commit();
+
+  // Trigger any active WELCOME_ON_APPROVAL auto notification template
+  try {
+    const autoSnap = await getDocs(
+      query(
+        collection(db, "notifications"),
+        where("mode", "==", "AUTO"),
+        where("autoTrigger", "==", "WELCOME_ON_APPROVAL"),
+        where("status", "==", "ACTIVE")
+      )
+    );
+    for (const tpl of autoSnap.docs) {
+      const d = tpl.data();
+      await addDoc(collection(db, "notifications"), {
+        title: d.title,
+        body: d.body,
+        targetType: "USER",
+        targetUid,
+        targetLabel: targetUid,
+        mode: "INSTANT",
+        autoTrigger: "WELCOME_ON_APPROVAL",
+        status: "SENT",
+        scheduledFor: null,
+        sentAt: serverTimestamp(),
+        priority: d.priority || "normal",
+        createdByUid: owner.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (e) {
+    console.warn("Auto welcome notification skipped:", e.message);
+  }
+
+  await writeAuditLog({ action: "OWNER_APPROVED_REGISTRATION", targetUid });
+}
+
+export async function rejectRegistration(targetUid, reason = "") {
+  const owner = auth.currentUser;
+  const cleanReason = String(reason || "Registration rejected by administration.").slice(0, 500);
+  const batch = writeBatch(db);
+  batch.set(
+    doc(db, "users", targetUid),
+    {
+      accountStatus: "REJECTED",
+      rejectionReason: cleanReason,
+      rejectedAt: serverTimestamp(),
+      rejectedByUid: owner.uid,
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
+  batch.set(
+    doc(db, "publicProfiles", targetUid),
+    { accountStatus: "REJECTED", updatedAt: serverTimestamp() },
+    { merge: true }
+  );
+  batch.set(
+    doc(db, "registrationRequests", targetUid),
+    {
+      status: "REJECTED",
+      reason: cleanReason,
+      reviewedByUid: owner.uid,
+      reviewedByEmail: owner.email || "",
+      reviewedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
+  await batch.commit();
+  await writeAuditLog({ action: "OWNER_REJECTED_REGISTRATION", targetUid, reason: cleanReason });
+}
+
+export async function blockAccount(targetUid, reason = "") {
+  const owner = auth.currentUser;
+  if (targetUid === owner.uid) throw new Error("Owner cannot block their own account.");
+  const userRef = doc(db, "users", targetUid);
+  const snap = await getDoc(userRef);
+  if (!snap.exists()) throw new Error("User document not found.");
+
+  const u = snap.data();
+  const prevStatus = u.accountStatus === "BLOCKED"
+    ? u.previousAccountStatus || "PENDING_APPROVAL"
+    : u.accountStatus || "PENDING_APPROVAL";
+  const cleanReason = String(reason || "Blocked by administration.").slice(0, 500);
+
+  const batch = writeBatch(db);
+  batch.set(
+    userRef,
+    {
+      accountStatus: "BLOCKED",
+      previousAccountStatus: prevStatus,
+      blockReason: cleanReason,
+      blockedAt: serverTimestamp(),
+      blockedByUid: owner.uid,
+      tokensInvalidBeforeMs: Date.now(),
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
+  batch.set(
+    doc(db, "publicProfiles", targetUid),
+    { accountStatus: "BLOCKED", updatedAt: serverTimestamp() },
+    { merge: true }
+  );
+  batch.set(
+    doc(db, "adminAccountBlocks", targetUid),
+    {
+      uid: targetUid,
+      userEmail: u.email || "",
+      displayName: u.displayName || "",
+      active: true,
+      action: "BLOCK",
+      reason: cleanReason,
+      previousStatus: prevStatus,
+      adminUid: owner.uid,
+      adminEmail: owner.email || "",
+      blockedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
+  await batch.commit();
+
+  await addDoc(collection(db, "adminAccountBlocks", targetUid, "history"), {
+    action: "BLOCK",
+    reason: cleanReason,
+    previousStatus: prevStatus,
+    adminUid: owner.uid,
+    adminEmail: owner.email || "",
+    createdAt: serverTimestamp(),
+  });
+
+  await writeAuditLog({
+    action: "OWNER_BLOCKED_ACCOUNT",
+    targetUid,
+    reason: cleanReason,
+    metadata: { previousStatus: prevStatus },
+  });
+}
+
+export async function unblockAccount(targetUid, reason = "") {
+  const owner = auth.currentUser;
+  const userRef = doc(db, "users", targetUid);
+  const snap = await getDoc(userRef);
+  if (!snap.exists()) throw new Error("User document not found.");
+
+  const prev = snap.data().previousAccountStatus;
+  const restoredStatus = ["APPROVED", "REJECTED", "PENDING_APPROVAL", "SUSPENDED"].includes(prev)
+    ? prev
+    : "PENDING_APPROVAL";
+  const cleanReason = String(reason || "Unblocked by administration.").slice(0, 500);
+
+  const batch = writeBatch(db);
+  batch.set(
+    userRef,
+    {
+      accountStatus: restoredStatus,
+      blockReason: "",
+      unblockedAt: serverTimestamp(),
+      unblockedByUid: owner.uid,
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
+  batch.set(
+    doc(db, "publicProfiles", targetUid),
+    { accountStatus: restoredStatus, updatedAt: serverTimestamp() },
+    { merge: true }
+  );
+  batch.set(
+    doc(db, "adminAccountBlocks", targetUid),
+    {
+      active: false,
+      action: "UNBLOCK",
+      restoredStatus,
+      unblockReason: cleanReason,
+      adminUid: owner.uid,
+      adminEmail: owner.email || "",
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
+  await batch.commit();
+
+  await addDoc(collection(db, "adminAccountBlocks", targetUid, "history"), {
+    action: "UNBLOCK",
+    reason: cleanReason,
+    restoredStatus,
+    adminUid: owner.uid,
+    adminEmail: owner.email || "",
+    createdAt: serverTimestamp(),
+  });
+
+  await writeAuditLog({
+    action: "OWNER_UNBLOCKED_ACCOUNT",
+    targetUid,
+    reason: cleanReason,
+    metadata: { restoredStatus },
+  });
+}
+
+export async function suspendAccount(targetUid, reason = "") {
+  const owner = auth.currentUser;
+  if (targetUid === owner.uid) throw new Error("Owner cannot suspend their own account.");
+  const userRef = doc(db, "users", targetUid);
+  const snap = await getDoc(userRef);
+  if (!snap.exists()) throw new Error("User document not found.");
+  const prevStatus = snap.data().accountStatus || "PENDING_APPROVAL";
+  const cleanReason = String(reason || "Suspended by administration.").slice(0, 500);
+
+  const batch = writeBatch(db);
+  batch.set(
+    userRef,
+    {
+      accountStatus: "SUSPENDED",
+      previousAccountStatus: prevStatus,
+      suspendReason: cleanReason,
+      tokensInvalidBeforeMs: Date.now(),
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
+  batch.set(
+    doc(db, "publicProfiles", targetUid),
+    { accountStatus: "SUSPENDED", updatedAt: serverTimestamp() },
+    { merge: true }
+  );
+  await batch.commit();
+  await writeAuditLog({ action: "OWNER_SUSPENDED_ACCOUNT", targetUid, reason: cleanReason });
+}
+
+export async function reactivateAccount(targetUid, reason = "") {
+  const userRef = doc(db, "users", targetUid);
+  const snap = await getDoc(userRef);
+  if (!snap.exists()) throw new Error("User document not found.");
+  const prev = snap.data().previousAccountStatus;
+  const restoredStatus = ["APPROVED", "PENDING_APPROVAL", "REJECTED"].includes(prev)
+    ? prev
+    : "PENDING_APPROVAL";
+
+  const batch = writeBatch(db);
+  batch.set(
+    userRef,
+    { accountStatus: restoredStatus, suspendReason: "", updatedAt: serverTimestamp() },
+    { merge: true }
+  );
+  batch.set(
+    doc(db, "publicProfiles", targetUid),
+    { accountStatus: restoredStatus, updatedAt: serverTimestamp() },
+    { merge: true }
+  );
+  await batch.commit();
+  await writeAuditLog({
+    action: "OWNER_REACTIVATED_ACCOUNT",
+    targetUid,
+    reason: String(reason || "Reactivated by owner.").slice(0, 500),
+    metadata: { restoredStatus },
+  });
+}
+
+export async function deleteUserAccount(targetUid, reason = "") {
+  const owner = auth.currentUser;
+  if (targetUid === owner.uid) throw new Error("Owner cannot delete their own account.");
+  const userRef = doc(db, "users", targetUid);
+  const snap = await getDoc(userRef);
+  const batch = writeBatch(db);
+  if (snap.exists()) {
+    const u = snap.data();
+    batch.delete(userRef);
+    if (u.phoneHash) {
+      batch.delete(doc(db, "phoneIndex", u.phoneHash));
+      if (u.phonePacket) {
+        batch.delete(doc(db, "phonePackets", u.phonePacket, "entries", u.phoneHash));
+      }
+    }
+  }
+  batch.delete(doc(db, "publicProfiles", targetUid));
+  batch.delete(doc(db, "registrationRequests", targetUid));
+  batch.delete(doc(db, "deviceTokens", targetUid));
+  batch.delete(doc(db, "driveConnections", targetUid));
+  await batch.commit();
+  await writeAuditLog({
+    action: "OWNER_DELETED_USER",
+    targetUid,
+    reason: String(reason || "Deleted Firestore profile records (Spark free mode).").slice(0, 500),
+  });
+}
+
+export async function createContactRestriction(userAUid, userBUid, reason = "") {
+  const owner = auth.currentUser;
+  if (!userAUid || !userBUid || userAUid === userBUid) {
+    throw new Error("Select two distinct users.");
+  }
+  const [snapA, snapB] = await Promise.all([
+    getDoc(doc(db, "users", userAUid)),
+    getDoc(doc(db, "users", userBUid)),
+  ]);
+  const pairId = sortedPairId(userAUid, userBUid);
+  const cleanReason = String(reason || "Administrative restriction.").slice(0, 500);
+
+  await setDoc(
+    doc(db, "adminContactRestrictions", pairId),
+    {
+      pairId,
+      participants: [userAUid, userBUid].sort(),
+      userAUid,
+      userAName: snapA.exists() ? snapA.data().displayName || "User" : userAUid,
+      userBUid,
+      userBName: snapB.exists() ? snapB.data().displayName || "User" : userBUid,
+      active: true,
+      reason: cleanReason,
+      adminUid: owner.uid,
+      adminEmail: owner.email || "",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
+
+  await addDoc(collection(db, "adminContactRestrictions", pairId, "history"), {
+    action: "RESTRICT",
+    reason: cleanReason,
+    adminUid: owner.uid,
+    adminEmail: owner.email || "",
+    createdAt: serverTimestamp(),
+  });
+
+  await writeAuditLog({
+    action: "OWNER_CREATED_CONTACT_RESTRICTION",
+    targetUid: pairId,
+    reason: cleanReason,
+    metadata: { userAUid, userBUid },
+  });
+}
+
+export async function removeContactRestriction(pairId, reason = "") {
+  const owner = auth.currentUser;
+  const cleanReason = String(reason || "Restriction lifted.").slice(0, 500);
+  await setDoc(
+    doc(db, "adminContactRestrictions", pairId),
+    {
+      active: false,
+      removedReason: cleanReason,
+      removedByUid: owner.uid,
+      removedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
+  await addDoc(collection(db, "adminContactRestrictions", pairId, "history"), {
+    action: "REMOVE_RESTRICTION",
+    reason: cleanReason,
+    adminUid: owner.uid,
+    adminEmail: owner.email || "",
+    createdAt: serverTimestamp(),
+  });
+  await writeAuditLog({ action: "OWNER_REMOVED_CONTACT_RESTRICTION", targetUid: pairId, reason: cleanReason });
+}
+
+export async function clearConversation(conversationId, reason = "") {
+  const msgsSnap = await getDocs(collection(db, "conversations", conversationId, "messages"));
+  const batch = writeBatch(db);
+  msgsSnap.docs.forEach((d) => batch.delete(d.ref));
+  batch.set(
+    doc(db, "conversations", conversationId),
+    { hasMessages: false, lastMessageCipher: null, updatedAt: serverTimestamp() },
+    { merge: true }
+  );
+  await batch.commit();
+  await writeAuditLog({
+    action: "OWNER_CLEARED_CONVERSATION",
+    targetUid: conversationId,
+    reason: String(reason || "Cleared by owner.").slice(0, 500),
+    metadata: { deletedMessages: msgsSnap.size },
+  });
+}
+
+export async function deleteConversation(conversationId, reason = "") {
+  const msgsSnap = await getDocs(collection(db, "conversations", conversationId, "messages"));
+  const batch = writeBatch(db);
+  msgsSnap.docs.forEach((d) => batch.delete(d.ref));
+  batch.delete(doc(db, "conversations", conversationId));
+  await batch.commit();
+  await writeAuditLog({
+    action: "OWNER_DELETED_CONVERSATION",
+    targetUid: conversationId,
+    reason: String(reason || "Deleted by owner.").slice(0, 500),
+  });
+}
+
+export async function replySupportTicket(ticketId, message, status = null) {
+  const owner = auth.currentUser;
+  const cleanMsg = String(message || "").trim();
+  if (!cleanMsg) throw new Error("Reply message cannot be empty.");
+
+  await addDoc(collection(db, "supportTickets", ticketId, "replies"), {
+    senderUid: owner.uid,
+    senderRole: "OWNER",
+    senderName: "CodeBihin Support",
+    message: cleanMsg,
+    createdAt: serverTimestamp(),
+  });
+
+  const updates = { updatedAt: serverTimestamp() };
+  if (status) updates.status = status;
+  await updateDoc(doc(db, "supportTickets", ticketId), updates);
+
+  await writeAuditLog({
+    action: "OWNER_REPLIED_SUPPORT_TICKET",
+    targetUid: ticketId,
+    metadata: { status: status || "" },
+  });
+}
+
+export async function updateTicketStatus(ticketId, status) {
+  await updateDoc(doc(db, "supportTickets", ticketId), {
+    status,
+    updatedAt: serverTimestamp(),
+  });
+  await writeAuditLog({
+    action: "OWNER_UPDATED_TICKET_STATUS",
+    targetUid: ticketId,
+    metadata: { status },
+  });
+}
+
+export async function updateSystemSettings(settings) {
+  // Never store owner email/UID inside publicly readable systemSettings/global
+  await setDoc(
+    doc(db, "systemSettings", "global"),
+    {
+      requireApproval: Boolean(settings.requireApproval),
+      registrationEnabled: Boolean(settings.registrationEnabled),
+      messagingEnabled: Boolean(settings.messagingEnabled),
+      maintenanceMode: Boolean(settings.maintenanceMode),
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
+  await writeAuditLog({
+    action: "OWNER_UPDATED_SYSTEM_SETTINGS",
+    metadata: {
+      requireApproval: Boolean(settings.requireApproval),
+      registrationEnabled: Boolean(settings.registrationEnabled),
+      messagingEnabled: Boolean(settings.messagingEnabled),
+      maintenanceMode: Boolean(settings.maintenanceMode),
+    },
+  });
+}
+
+// --- Notifications Center (100% Free Spark Mode: Instant, Scheduled, Auto, Edit, Delete) ---
+
+export async function createNotification(payload) {
+  const owner = auth.currentUser;
+  const mode = payload.mode || "INSTANT";
+  const scheduledDate = payload.scheduledFor ? new Date(payload.scheduledFor) : null;
+  let status = payload.status;
+  if (!status) {
+    if (mode === "INSTANT") status = "SENT";
+    else if (mode === "SCHEDULED") status = "SCHEDULED";
+    else status = "ACTIVE";
+  }
+
+  const record = {
+    title: String(payload.title || "").trim().slice(0, 120),
+    body: String(payload.body || "").trim().slice(0, 1000),
+    targetType: payload.targetType === "USER" ? "USER" : "ALL",
+    targetUid: payload.targetType === "USER" ? String(payload.targetUid || "") : "",
+    targetLabel: String(payload.targetLabel || "All Users").slice(0, 120),
+    mode,
+    autoTrigger: mode === "AUTO" ? String(payload.autoTrigger || "WELCOME_ON_APPROVAL") : "",
+    status,
+    scheduledFor: mode === "SCHEDULED" && scheduledDate ? Timestamp.fromDate(scheduledDate) : null,
+    sentAt: status === "SENT" ? serverTimestamp() : null,
+    priority: payload.priority === "high" ? "high" : "normal",
+    createdByUid: owner.uid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  const ref = await addDoc(collection(db, "notifications"), record);
+  await writeAuditLog({
+    action: status === "SENT" ? "OWNER_SENT_NOTIFICATION" : "OWNER_CREATED_NOTIFICATION",
+    targetUid: ref.id,
+    reason: record.title,
+    metadata: { mode, status, targetType: record.targetType, targetUid: record.targetUid },
+  });
+  return ref.id;
+}
+
+export async function updateNotification(notificationId, payload) {
+  const mode = payload.mode || "INSTANT";
+  const scheduledDate = payload.scheduledFor ? new Date(payload.scheduledFor) : null;
+  const updates = {
+    title: String(payload.title || "").trim().slice(0, 120),
+    body: String(payload.body || "").trim().slice(0, 1000),
+    targetType: payload.targetType === "USER" ? "USER" : "ALL",
+    targetUid: payload.targetType === "USER" ? String(payload.targetUid || "") : "",
+    targetLabel: String(payload.targetLabel || "All Users").slice(0, 120),
+    mode,
+    autoTrigger: mode === "AUTO" ? String(payload.autoTrigger || "WELCOME_ON_APPROVAL") : "",
+    status: payload.status || (mode === "INSTANT" ? "SENT" : mode === "SCHEDULED" ? "SCHEDULED" : "ACTIVE"),
+    scheduledFor: mode === "SCHEDULED" && scheduledDate ? Timestamp.fromDate(scheduledDate) : null,
+    priority: payload.priority === "high" ? "high" : "normal",
+    updatedAt: serverTimestamp(),
+  };
+  if (updates.status === "SENT") {
+    updates.sentAt = serverTimestamp();
+  }
+
+  await updateDoc(doc(db, "notifications", notificationId), updates);
+  await writeAuditLog({
+    action: "OWNER_EDITED_NOTIFICATION",
+    targetUid: notificationId,
+    reason: updates.title,
+    metadata: { mode, status: updates.status },
+  });
+}
+
+export async function deleteNotification(notificationId, title = "") {
+  await deleteDoc(doc(db, "notifications", notificationId));
+  await writeAuditLog({
+    action: "OWNER_DELETED_NOTIFICATION",
+    targetUid: notificationId,
+    reason: String(title || "Deleted notification").slice(0, 500),
+  });
+}
+
+export async function dispatchDueScheduledNotifications() {
+  const now = Date.now();
+  const snap = await getDocs(query(collection(db, "notifications"), where("status", "==", "SCHEDULED")));
+  let dispatched = 0;
+  for (const d of snap.docs) {
+    const data = d.data();
+    const dueMs = data.scheduledFor?.toMillis ? data.scheduledFor.toMillis() : 0;
+    if (dueMs > 0 && dueMs <= now) {
+      await updateDoc(d.ref, {
+        status: "SENT",
+        sentAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await writeAuditLog({
+        action: "OWNER_DISPATCHED_SCHEDULED_NOTIFICATION",
+        targetUid: d.id,
+        reason: data.title || "",
+      });
+      dispatched++;
+    }
+  }
+  return dispatched;
+}

@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Notifications Center — CodeBihin Owner</title>
+  <link rel="icon" href="assets/logo.svg" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar"></aside>
+    <div class="main-area">
+      <header class="topbar" id="topbar"></header>
+      <main class="content">
+        <div class="kpi-grid" id="notif-kpis"></div>
+
+        <div class="grid-split">
+          <section class="card">
+            <div class="card-header">
+              <h2>Sent, Scheduled & Auto Notifications</h2>
+              <div class="btn-group">
+                <button id="dispatch-due-btn" class="btn btn-sm">Dispatch Due Now</button>
+              </div>
+            </div>
+            <div class="toolbar">
+              <input id="search-input" class="input" placeholder="Search title, body, or target…" />
+              <select id="mode-filter">
+                <option value="ALL">All Items</option>
+                <option value="SENT">Sent</option>
+                <option value="SCHEDULED">Scheduled</option>
+                <option value="AUTO">Auto Templates</option>
+                <option value="PAUSED">Paused</option>
+              </select>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Title & Message</th>
+                    <th>Target</th>
+                    <th>Mode</th>
+                    <th>Status</th>
+                    <th>Schedule / Sent</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="notif-tbody"><tr><td colspan="6" class="empty-state">Loading notifications…</td></tr></tbody>
+              </table>
+            </div>
+          </section>
+
+          <aside class="card">
+            <div class="card-header">
+              <h2 id="form-heading">Write Notification</h2>
+              <button id="cancel-edit-btn" class="btn btn-sm" style="display:none">Cancel Edit</button>
+            </div>
+            <form id="notif-form">
+              <input type="hidden" id="edit-id" value="" />
+              <div class="form-field">
+                <label for="notif-title">Title</label>
+                <input id="notif-title" class="input" maxlength="120" placeholder="Enter notification title" required />
+              </div>
+              <div class="form-field">
+                <label for="notif-body">Message</label>
+                <textarea id="notif-body" rows="4" maxlength="1000" placeholder="Write the notification message users will see in their app and notification bar…" required></textarea>
+              </div>
+              <div class="form-field">
+                <label for="notif-target-type">Audience</label>
+                <select id="notif-target-type">
+                  <option value="ALL">All Approved Users</option>
+                  <option value="USER">Specific User</option>
+                </select>
+              </div>
+              <div class="form-field" id="target-user-wrap" style="display:none">
+                <label for="notif-target-uid">Select User</label>
+                <select id="notif-target-uid"><option value="">Loading users…</option></select>
+              </div>
+              <div class="form-field">
+                <label for="notif-mode">Delivery Mode</label>
+                <select id="notif-mode">
+                  <option value="INSTANT">Send Immediately (Instant)</option>
+                  <option value="SCHEDULED">Schedule Date & Time</option>
+                  <option value="AUTO">Automated Rule / Template</option>
+                </select>
+              </div>
+              <div class="form-field" id="schedule-wrap" style="display:none">
+                <label for="notif-schedule">Scheduled Date & Time</label>
+                <input id="notif-schedule" type="datetime-local" class="input" />
+              </div>
+              <div class="form-field" id="auto-wrap" style="display:none">
+                <label for="notif-auto-trigger">Auto Trigger</label>
+                <select id="notif-auto-trigger">
+                  <option value="WELCOME_ON_APPROVAL">Welcome on Account Approval</option>
+                  <option value="ACCOUNT_STATUS_CHANGE">Account Status Change</option>
+                  <option value="DAILY_REMINDER">Daily Active App Check-in</option>
+                  <option value="NEW_REGISTRATION">New Registration Notice</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label for="notif-priority">Priority</label>
+                <select id="notif-priority">
+                  <option value="normal">Normal</option>
+                  <option value="high">High (Heads-up alert)</option>
+                </select>
+              </div>
+              <div class="form-field" id="status-override-wrap" style="display:none">
+                <label for="notif-status">Status</label>
+                <select id="notif-status">
+                  <option value="ACTIVE">ACTIVE</option>
+                  <option value="PAUSED">PAUSED</option>
+                  <option value="SCHEDULED">SCHEDULED</option>
+                  <option value="SENT">SENT</option>
+                  <option value="DRAFT">DRAFT</option>
+                </select>
+              </div>
+              <button id="submit-notif-btn" type="submit" class="btn btn-primary" style="width:100%">Send Notification</button>
+            </form>
+            <p style="font-size:11.5px;color:#64748b;margin-top:14px;line-height:1.45">
+              <strong>100% Free Spark Mode:</strong> Notifications are stored directly in Firestore (no paid Cloud Functions or FCM server bill). When the Android app is updated in the next phase, it listens in real time to display both in-app notifications and Android status bar alerts. Due scheduled notifications auto-dispatch whenever this portal is open (or click <em>Dispatch Due Now</em>).
+            </p>
+          </aside>
+        </div>
+      </main>
+    </div>
+  </div>
+  <script type="module" src="js/pages/notifications.js"></script>
+</body>
+</html>

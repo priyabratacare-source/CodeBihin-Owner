@@ -1,5 +1,6 @@
 import { doc, getDoc } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
-import { db, requireOwnerSession, callBackend } from "../auth-guard.js";
+import { db, requireOwnerSession } from "../auth-guard.js";
+import { updateSystemSettings } from "../owner-api.js";
 import { renderShell, showToast } from "../layout.js";
 
 (async () => {
@@ -27,8 +28,8 @@ import { renderShell, showToast } from "../layout.js";
       maintenanceMode: document.getElementById("opt-maintenanceMode").checked,
     };
     try {
-      await callBackend("adminUpdateSystemSettings", payload);
-      showToast("System settings updated and logged.", "success");
+      await updateSystemSettings(payload);
+      showToast("System settings updated and logged with IP.", "success");
     } catch (e) { showToast(e.message, "error"); }
   };
 })().catch((e) => showToast(e.message, "error"));

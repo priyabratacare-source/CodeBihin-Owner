@@ -1,17 +1,18 @@
-import { collection, query, orderBy, limit, getDocs } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
-import { db, requireOwnerSession, callBackend } from "../auth-guard.js";
+import { collection, query, limit, getDocs } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import { db, requireOwnerSession } from "../auth-guard.js";
+import { blockAccount, unblockAccount, suspendAccount } from "../owner-api.js";
 import { renderShell, escapeHtml, formatDate, showToast, confirmDialog } from "../layout.js";
 
 async function loadData() {
   const [blocksSnap, usersSnap] = await Promise.all([
-    getDocs(query(collection(db, "adminAccountBlocks"), orderBy("updatedAt", "desc"), limit(200))),
+    getDocs(query(collection(db, "adminAccountBlocks"), limit(200))),
     getDocs(query(collection(db, "users"), limit(250))),
   ]);
 
   const userSelect = document.getElementById("block-user-select");
   userSelect.innerHTML = `<option value="">Select user…</option>` + usersSnap.docs.map((d) => {
     const u = d.data();
-    return `<option value="${escapeHtml(d.id)}">${escapeHtml(u.displayName || "User")} (${escapeHtml(u.email)}) [${escapeHtml(u.accountStatus)}]</option>`;
+    return `<option value="${escapeHtml(d.id)}">${escapeHtml(u.displayName || "User")} (${escapeHtml(u.email)}) [${escapeHtml(u.accountStatus || "PENDING_APPROVAL")}]</option>`;
   }).join("");
 
   const tbody = document.getElementById("blocks-tbody");
@@ -20,7 +21,8 @@ async function loadData() {
     return;
   }
 
-  tbody.innerHTML = blocksSnap.docs.map((d) => {
+  const docs = blocksSnap.docs.sort((a, b) => (b.data().updatedAt?.toMillis?.() || 0) - (a.data().updatedAt?.toMillis?.() || 0));
+  tbody.innerHTML = docs.map((d) => {
     const b = d.data();
     return `
       <tr>
@@ -42,15 +44,15 @@ async function loadData() {
     btn.onclick = async () => {
       const res = await confirmDialog({ title: "Unblock Account", message: "Remove administrative block? Pending/Rejected accounts remain unapproved.", confirmLabel: "Unblock", askReason: true });
       if (!res) return;
-      try { await callBackend("adminUnblockAccount", { targetUid: btn.dataset.unblock, reason: res.reason }); showToast("Unblocked.", "success"); loadData(); }
+      try { await unblockAccount(btn.dataset.unblock, res.reason); showToast("Unblocked.", "success"); loadData(); }
       catch (e) { showToast(e.message, "error"); }
     };
   });
   tbody.querySelectorAll("[data-reblock]").forEach((btn) => {
     btn.onclick = async () => {
-      const res = await confirmDialog({ title: "Block Account", message: "Block account and revoke refresh tokens?", confirmLabel: "Block", danger: true, askReason: true });
+      const res = await confirmDialog({ title: "Block Account", message: "Block this account?", confirmLabel: "Block", danger: true, askReason: true });
       if (!res) return;
-      try { await callBackend("adminBlockAccount", { targetUid: btn.dataset.reblock, reason: res.reason }); showToast("Blocked.", "success"); loadData(); }
+      try { await blockAccount(btn.dataset.reblock, res.reason); showToast("Blocked.", "success"); loadData(); }
       catch (e) { showToast(e.message, "error"); }
     };
   });
@@ -65,8 +67,8 @@ async function loadData() {
     const reason = document.getElementById("block-reason").value.trim();
     if (!targetUid) { showToast("Select a user first.", "error"); return; }
     try {
-      const fn = action === "SUSPEND" ? "adminSuspendAccount" : "adminBlockAccount";
-      await callBackend(fn, { targetUid, reason: reason || "Restricted by owner." });
+      if (action === "SUSPEND") await suspendAccount(targetUid, reason || "Suspended by owner.");
+      else await blockAccount(targetUid, reason || "Blocked by owner.");
       document.getElementById("block-reason").value = "";
       showToast(`Account ${action === "SUSPEND" ? "suspended" : "blocked"}.`, "success");
       loadData();
