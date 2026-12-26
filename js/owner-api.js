@@ -572,6 +572,10 @@ export async function clearConversation(conversationId, reason = "") {
   await updateDoc(doc(db, "conversations", conversationId), {
     hasMessages: false,
     lastMessageCipher: null,
+    lastMessageText: "",
+    lastSenderUid: "",
+    lastMessageAt: null,
+    lastMessageAtMs: 0,
     updatedAt: serverTimestamp(),
   });
   await writeAuditLog({
