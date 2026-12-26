@@ -203,6 +203,8 @@ export async function blockAccount(targetUid, reason = "") {
       blockReason: cleanReason,
       blockedAt: serverTimestamp(),
       blockedByUid: owner.uid,
+      forceLogout: true,
+      forceLogoutAt: serverTimestamp(),
       tokensInvalidBeforeMs: Date.now(),
       updatedAt: serverTimestamp(),
     },
@@ -268,6 +270,7 @@ export async function unblockAccount(targetUid, reason = "") {
     {
       accountStatus: restoredStatus,
       blockReason: "",
+      forceLogout: false,
       unblockedAt: serverTimestamp(),
       unblockedByUid: owner.uid,
       updatedAt: serverTimestamp(),
@@ -328,6 +331,10 @@ export async function suspendAccount(targetUid, reason = "") {
       accountStatus: "SUSPENDED",
       previousAccountStatus: prevStatus,
       suspendReason: cleanReason,
+      suspendedByUid: owner.uid,
+      suspendedAt: serverTimestamp(),
+      forceLogout: true,
+      forceLogoutAt: serverTimestamp(),
       tokensInvalidBeforeMs: Date.now(),
       updatedAt: serverTimestamp(),
     },
@@ -368,6 +375,80 @@ export async function reactivateAccount(targetUid, reason = "") {
     targetUid,
     reason: String(reason || "Reactivated by owner.").slice(0, 500),
     metadata: { restoredStatus },
+  });
+}
+
+export async function forceLogoutUser(targetUid, reason = "") {
+  const owner = auth.currentUser;
+  if (targetUid === owner.uid) throw new Error("Owner cannot force-logout their own session.");
+  await updateDoc(doc(db, "users", targetUid), {
+    forceLogout: true,
+    forceLogoutAt: serverTimestamp(),
+    tokensInvalidBeforeMs: Date.now(),
+    updatedAt: serverTimestamp(),
+  });
+  await writeAuditLog({
+    action: "OWNER_FORCE_LOGOUT_USER",
+    targetUid,
+    reason: String(reason || "Forced sign-out by owner.").slice(0, 500),
+  });
+}
+
+export async function updateUserProfileOwner(targetUid, { displayName, accountStatus, reason = "" }) {
+  const cleanName = String(displayName || "").trim();
+  if (cleanName.length < 2 || cleanName.length > 80) {
+    throw new Error("Display name must be between 2 and 80 characters.");
+  }
+  const allowedStatuses = ["PENDING_APPROVAL", "APPROVED", "REJECTED", "SUSPENDED", "BLOCKED"];
+  if (!allowedStatuses.includes(accountStatus)) {
+    throw new Error("Invalid account status.");
+  }
+  const userRef = doc(db, "users", targetUid);
+  const snap = await getDoc(userRef);
+  if (!snap.exists()) throw new Error("User not found.");
+
+  const updates = {
+    displayName: cleanName,
+    accountStatus,
+    updatedAt: serverTimestamp(),
+  };
+  if (accountStatus === "BLOCKED") {
+    updates.blockReason = String(reason || "Blocked by administration.").slice(0, 500);
+    updates.blockedByUid = auth.currentUser.uid;
+    updates.blockedAt = serverTimestamp();
+    updates.forceLogout = true;
+    updates.tokensInvalidBeforeMs = Date.now();
+  } else if (accountStatus === "SUSPENDED") {
+    updates.suspendReason = String(reason || "Suspended by administration.").slice(0, 500);
+    updates.suspendedByUid = auth.currentUser.uid;
+    updates.suspendedAt = serverTimestamp();
+    updates.forceLogout = true;
+    updates.tokensInvalidBeforeMs = Date.now();
+  } else if (accountStatus === "REJECTED") {
+    updates.rejectionReason = String(reason || "Rejected by administration.").slice(0, 500);
+    updates.rejectedByUid = auth.currentUser.uid;
+    updates.rejectedAt = serverTimestamp();
+  } else if (accountStatus === "APPROVED") {
+    updates.blockReason = "";
+    updates.suspendReason = "";
+    updates.approvedByUid = auth.currentUser.uid;
+    updates.approvedAt = serverTimestamp();
+  }
+
+  const batch = writeBatch(db);
+  batch.update(userRef, updates);
+  batch.set(
+    doc(db, "publicProfiles", targetUid),
+    { uid: targetUid, displayName: cleanName, accountStatus, updatedAt: serverTimestamp() },
+    { merge: true }
+  );
+  await batch.commit();
+
+  await writeAuditLog({
+    action: "OWNER_EDITED_USER_PROFILE",
+    targetUid,
+    reason: String(reason || `Updated name=${cleanName}, status=${accountStatus}`).slice(0, 500),
+    metadata: { displayName: cleanName, accountStatus },
   });
 }
 

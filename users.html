@@ -15,7 +15,7 @@
       <main class="content">
         <div class="card">
           <div class="toolbar">
-            <input id="search-input" class="input" placeholder="Search name, email, or UID…" />
+            <input id="search-input" class="input" placeholder="Search by name, email, phone, or UID…" style="max-width:340px" />
             <select id="status-filter">
               <option value="ALL">All Statuses</option>
               <option value="APPROVED">Approved</option>
@@ -35,6 +35,40 @@
       </main>
     </div>
   </div>
+
+  <!-- User Profile & Edit Modal -->
+  <div class="modal-backdrop" id="profile-modal">
+    <div class="modal" role="dialog" aria-modal="true" style="max-width:500px">
+      <h3 id="pm-title">User Profile</h3>
+      <div id="pm-meta" style="font-size:12px;color:#64748b;margin-bottom:14px"></div>
+      <div class="form-field">
+        <label for="pm-name">Display Name</label>
+        <input id="pm-name" class="input" maxlength="80" />
+      </div>
+      <div class="form-field">
+        <label for="pm-status">Account Status</label>
+        <select id="pm-status">
+          <option value="APPROVED">APPROVED</option>
+          <option value="PENDING_APPROVAL">PENDING_APPROVAL</option>
+          <option value="SUSPENDED">SUSPENDED (Auto-logout active session)</option>
+          <option value="BLOCKED">BLOCKED (Auto-logout active session)</option>
+          <option value="REJECTED">REJECTED</option>
+        </select>
+      </div>
+      <div class="form-field">
+        <label for="pm-reason">Reason / Admin Note</label>
+        <input id="pm-reason" class="input" maxlength="500" placeholder="Optional reason (shown to suspended/blocked users)" />
+      </div>
+      <div class="modal-actions" style="justify-content:space-between">
+        <button class="btn btn-sm" id="pm-force-logout">Force Logout</button>
+        <div class="btn-group">
+          <button class="btn" id="pm-cancel">Close</button>
+          <button class="btn btn-primary" id="pm-save">Save Changes</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <script type="module" src="js/pages/users.js"></script>
 </body>
 </html>
