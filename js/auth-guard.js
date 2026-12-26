@@ -56,7 +56,7 @@ export async function writeAuditLog({ action, targetUid = null, reason = "", met
       actorUid: user.uid,
       actorEmail: String(user.email || "").toLowerCase(),
       action: String(action || "OWNER_ACTION").slice(0, 100),
-      targetUid: targetUid ? String(targetUid) : null,
+      targetUid: targetUid ? String(targetUid).slice(0, 128) : null,
       reason: String(reason || "").slice(0, 500),
       ipAddress: String(ipAddress || "unavailable").slice(0, 64),
       userAgent: String(navigator.userAgent || "").slice(0, 300),

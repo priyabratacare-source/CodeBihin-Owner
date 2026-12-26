@@ -79,6 +79,8 @@ export async function getDashboardStats() {
 
 export async function approveRegistration(targetUid) {
   const owner = auth.currentUser;
+  const regRef = doc(db, "registrationRequests", targetUid);
+  const regSnap = await getDoc(regRef);
   const batch = writeBatch(db);
   batch.set(
     doc(db, "users", targetUid),
@@ -92,20 +94,18 @@ export async function approveRegistration(targetUid) {
   );
   batch.set(
     doc(db, "publicProfiles", targetUid),
-    { accountStatus: "APPROVED", updatedAt: serverTimestamp() },
+    { uid: targetUid, accountStatus: "APPROVED", updatedAt: serverTimestamp() },
     { merge: true }
   );
-  batch.set(
-    doc(db, "registrationRequests", targetUid),
-    {
+  if (regSnap.exists()) {
+    batch.update(regRef, {
       status: "APPROVED",
       reviewedByUid: owner.uid,
-      reviewedByEmail: owner.email || "",
+      reviewedByEmail: String(owner.email || "").toLowerCase(),
       reviewedAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    },
-    { merge: true }
-  );
+    });
+  }
   await batch.commit();
 
   // Trigger any active WELCOME_ON_APPROVAL auto notification template
@@ -121,11 +121,11 @@ export async function approveRegistration(targetUid) {
     for (const tpl of autoSnap.docs) {
       const d = tpl.data();
       await addDoc(collection(db, "notifications"), {
-        title: d.title,
-        body: d.body,
+        title: String(d.title || "Welcome to CodeBihin").slice(0, 120),
+        body: String(d.body || "Your account has been approved.").slice(0, 1000),
         targetType: "USER",
         targetUid,
-        targetLabel: targetUid,
+        targetLabel: String(targetUid).slice(0, 120),
         mode: "INSTANT",
         autoTrigger: "WELCOME_ON_APPROVAL",
         status: "SENT",
@@ -147,6 +147,8 @@ export async function approveRegistration(targetUid) {
 export async function rejectRegistration(targetUid, reason = "") {
   const owner = auth.currentUser;
   const cleanReason = String(reason || "Registration rejected by administration.").slice(0, 500);
+  const regRef = doc(db, "registrationRequests", targetUid);
+  const regSnap = await getDoc(regRef);
   const batch = writeBatch(db);
   batch.set(
     doc(db, "users", targetUid),
@@ -161,21 +163,19 @@ export async function rejectRegistration(targetUid, reason = "") {
   );
   batch.set(
     doc(db, "publicProfiles", targetUid),
-    { accountStatus: "REJECTED", updatedAt: serverTimestamp() },
+    { uid: targetUid, accountStatus: "REJECTED", updatedAt: serverTimestamp() },
     { merge: true }
   );
-  batch.set(
-    doc(db, "registrationRequests", targetUid),
-    {
+  if (regSnap.exists()) {
+    batch.update(regRef, {
       status: "REJECTED",
       reason: cleanReason,
       reviewedByUid: owner.uid,
-      reviewedByEmail: owner.email || "",
+      reviewedByEmail: String(owner.email || "").toLowerCase(),
       reviewedAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    },
-    { merge: true }
-  );
+    });
+  }
   await batch.commit();
   await writeAuditLog({ action: "OWNER_REJECTED_REGISTRATION", targetUid, reason: cleanReason });
 }
@@ -192,6 +192,7 @@ export async function blockAccount(targetUid, reason = "") {
     ? u.previousAccountStatus || "PENDING_APPROVAL"
     : u.accountStatus || "PENDING_APPROVAL";
   const cleanReason = String(reason || "Blocked by administration.").slice(0, 500);
+  const ownerEmail = String(owner.email || "").toLowerCase();
 
   const batch = writeBatch(db);
   batch.set(
@@ -209,7 +210,7 @@ export async function blockAccount(targetUid, reason = "") {
   );
   batch.set(
     doc(db, "publicProfiles", targetUid),
-    { accountStatus: "BLOCKED", updatedAt: serverTimestamp() },
+    { uid: targetUid, accountStatus: "BLOCKED", updatedAt: serverTimestamp() },
     { merge: true }
   );
   batch.set(
@@ -223,7 +224,7 @@ export async function blockAccount(targetUid, reason = "") {
       reason: cleanReason,
       previousStatus: prevStatus,
       adminUid: owner.uid,
-      adminEmail: owner.email || "",
+      adminEmail: ownerEmail,
       blockedAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     },
@@ -236,7 +237,7 @@ export async function blockAccount(targetUid, reason = "") {
     reason: cleanReason,
     previousStatus: prevStatus,
     adminUid: owner.uid,
-    adminEmail: owner.email || "",
+    adminEmail: ownerEmail,
     createdAt: serverTimestamp(),
   });
 
@@ -259,6 +260,7 @@ export async function unblockAccount(targetUid, reason = "") {
     ? prev
     : "PENDING_APPROVAL";
   const cleanReason = String(reason || "Unblocked by administration.").slice(0, 500);
+  const ownerEmail = String(owner.email || "").toLowerCase();
 
   const batch = writeBatch(db);
   batch.set(
@@ -274,18 +276,19 @@ export async function unblockAccount(targetUid, reason = "") {
   );
   batch.set(
     doc(db, "publicProfiles", targetUid),
-    { accountStatus: restoredStatus, updatedAt: serverTimestamp() },
+    { uid: targetUid, accountStatus: restoredStatus, updatedAt: serverTimestamp() },
     { merge: true }
   );
   batch.set(
     doc(db, "adminAccountBlocks", targetUid),
     {
+      uid: targetUid,
       active: false,
       action: "UNBLOCK",
       restoredStatus,
       unblockReason: cleanReason,
       adminUid: owner.uid,
-      adminEmail: owner.email || "",
+      adminEmail: ownerEmail,
       updatedAt: serverTimestamp(),
     },
     { merge: true }
@@ -297,7 +300,7 @@ export async function unblockAccount(targetUid, reason = "") {
     reason: cleanReason,
     restoredStatus,
     adminUid: owner.uid,
-    adminEmail: owner.email || "",
+    adminEmail: ownerEmail,
     createdAt: serverTimestamp(),
   });
 
@@ -332,7 +335,7 @@ export async function suspendAccount(targetUid, reason = "") {
   );
   batch.set(
     doc(db, "publicProfiles", targetUid),
-    { accountStatus: "SUSPENDED", updatedAt: serverTimestamp() },
+    { uid: targetUid, accountStatus: "SUSPENDED", updatedAt: serverTimestamp() },
     { merge: true }
   );
   await batch.commit();
@@ -356,7 +359,7 @@ export async function reactivateAccount(targetUid, reason = "") {
   );
   batch.set(
     doc(db, "publicProfiles", targetUid),
-    { accountStatus: restoredStatus, updatedAt: serverTimestamp() },
+    { uid: targetUid, accountStatus: restoredStatus, updatedAt: serverTimestamp() },
     { merge: true }
   );
   await batch.commit();
@@ -406,32 +409,45 @@ export async function createContactRestriction(userAUid, userBUid, reason = "") 
     getDoc(doc(db, "users", userBUid)),
   ]);
   const pairId = sortedPairId(userAUid, userBUid);
+  const ref = doc(db, "adminContactRestrictions", pairId);
+  const existing = await getDoc(ref);
   const cleanReason = String(reason || "Administrative restriction.").slice(0, 500);
+  const ownerEmail = String(owner.email || "").toLowerCase();
+  const userAName = snapA.exists() ? snapA.data().displayName || "User" : userAUid;
+  const userBName = snapB.exists() ? snapB.data().displayName || "User" : userBUid;
 
-  await setDoc(
-    doc(db, "adminContactRestrictions", pairId),
-    {
-      pairId,
-      participants: [userAUid, userBUid].sort(),
-      userAUid,
-      userAName: snapA.exists() ? snapA.data().displayName || "User" : userAUid,
-      userBUid,
-      userBName: snapB.exists() ? snapB.data().displayName || "User" : userBUid,
+  if (existing.exists()) {
+    // Preserve immutable pairId, participants, userAUid, userBUid, createdAt on re-restriction
+    await updateDoc(ref, {
       active: true,
       reason: cleanReason,
       adminUid: owner.uid,
-      adminEmail: owner.email || "",
+      adminEmail: ownerEmail,
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    const [sortedA, sortedB] = [userAUid, userBUid].sort();
+    await setDoc(ref, {
+      pairId,
+      participants: [sortedA, sortedB],
+      userAUid: sortedA,
+      userAName: sortedA === userAUid ? userAName : userBName,
+      userBUid: sortedB,
+      userBName: sortedB === userBUid ? userBName : userAName,
+      active: true,
+      reason: cleanReason,
+      adminUid: owner.uid,
+      adminEmail: ownerEmail,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    },
-    { merge: true }
-  );
+    });
+  }
 
   await addDoc(collection(db, "adminContactRestrictions", pairId, "history"), {
     action: "RESTRICT",
     reason: cleanReason,
     adminUid: owner.uid,
-    adminEmail: owner.email || "",
+    adminEmail: ownerEmail,
     createdAt: serverTimestamp(),
   });
 
@@ -446,22 +462,19 @@ export async function createContactRestriction(userAUid, userBUid, reason = "") 
 export async function removeContactRestriction(pairId, reason = "") {
   const owner = auth.currentUser;
   const cleanReason = String(reason || "Restriction lifted.").slice(0, 500);
-  await setDoc(
-    doc(db, "adminContactRestrictions", pairId),
-    {
-      active: false,
-      removedReason: cleanReason,
-      removedByUid: owner.uid,
-      removedAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    },
-    { merge: true }
-  );
+  const ownerEmail = String(owner.email || "").toLowerCase();
+  await updateDoc(doc(db, "adminContactRestrictions", pairId), {
+    active: false,
+    removedReason: cleanReason,
+    removedByUid: owner.uid,
+    removedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
   await addDoc(collection(db, "adminContactRestrictions", pairId, "history"), {
     action: "REMOVE_RESTRICTION",
     reason: cleanReason,
     adminUid: owner.uid,
-    adminEmail: owner.email || "",
+    adminEmail: ownerEmail,
     createdAt: serverTimestamp(),
   });
   await writeAuditLog({ action: "OWNER_REMOVED_CONTACT_RESTRICTION", targetUid: pairId, reason: cleanReason });
@@ -469,28 +482,34 @@ export async function removeContactRestriction(pairId, reason = "") {
 
 export async function clearConversation(conversationId, reason = "") {
   const msgsSnap = await getDocs(collection(db, "conversations", conversationId, "messages"));
-  const batch = writeBatch(db);
-  msgsSnap.docs.forEach((d) => batch.delete(d.ref));
-  batch.set(
-    doc(db, "conversations", conversationId),
-    { hasMessages: false, lastMessageCipher: null, updatedAt: serverTimestamp() },
-    { merge: true }
-  );
-  await batch.commit();
+  const docs = msgsSnap.docs;
+  for (let i = 0; i < docs.length; i += 400) {
+    const batch = writeBatch(db);
+    docs.slice(i, i + 400).forEach((d) => batch.delete(d.ref));
+    await batch.commit();
+  }
+  await updateDoc(doc(db, "conversations", conversationId), {
+    hasMessages: false,
+    lastMessageCipher: null,
+    updatedAt: serverTimestamp(),
+  });
   await writeAuditLog({
     action: "OWNER_CLEARED_CONVERSATION",
     targetUid: conversationId,
     reason: String(reason || "Cleared by owner.").slice(0, 500),
-    metadata: { deletedMessages: msgsSnap.size },
+    metadata: { deletedMessages: docs.length },
   });
 }
 
 export async function deleteConversation(conversationId, reason = "") {
   const msgsSnap = await getDocs(collection(db, "conversations", conversationId, "messages"));
-  const batch = writeBatch(db);
-  msgsSnap.docs.forEach((d) => batch.delete(d.ref));
-  batch.delete(doc(db, "conversations", conversationId));
-  await batch.commit();
+  const docs = msgsSnap.docs;
+  for (let i = 0; i < docs.length; i += 400) {
+    const batch = writeBatch(db);
+    docs.slice(i, i + 400).forEach((d) => batch.delete(d.ref));
+    await batch.commit();
+  }
+  await deleteDoc(doc(db, "conversations", conversationId));
   await writeAuditLog({
     action: "OWNER_DELETED_CONVERSATION",
     targetUid: conversationId,
@@ -502,6 +521,7 @@ export async function replySupportTicket(ticketId, message, status = null) {
   const owner = auth.currentUser;
   const cleanMsg = String(message || "").trim();
   if (!cleanMsg) throw new Error("Reply message cannot be empty.");
+  if (cleanMsg.length > 4000) throw new Error("Reply message cannot exceed 4000 characters.");
 
   await addDoc(collection(db, "supportTickets", ticketId, "replies"), {
     senderUid: owner.uid,
