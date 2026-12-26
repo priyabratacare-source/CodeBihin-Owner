@@ -12,50 +12,177 @@
     <div class="auth-card">
       <img src="assets/logo.svg" alt="CodeBihin" />
       <h1>CodeBihin Owner Portal</h1>
-      <p>Authorized Google Sign-In only.<br/><strong>owner.messaging.codebihin.in</strong></p>
+      <p>Authorized owner sign-in only. No public registration.<br/><strong>owner.messaging.codebihin.in</strong></p>
 
-      <div id="denied-box" class="access-denied-box" style="display:none">
-        ACCESS DENIED<br/>
-        <span style="font-weight:400;font-size:12.5px">This Google account does not hold the verified CodeBihin owner claim.</span>
+      <div id="denied-panel" style="display:none">
+        <div class="access-denied-box">
+          ACCESS DENIED<br/>
+          <span id="denied-detail" style="font-weight:400;font-size:12.5px">
+            This account is authenticated but lacks the verified server-issued <code>owner: true</code> claim.
+          </span>
+        </div>
+        <button id="signout-btn" type="button" class="btn btn-danger" style="width:100%;padding:11px;font-size:14px">
+          Sign Out
+        </button>
       </div>
 
-      <button id="google-login-btn" class="btn btn-primary" style="width:100%;padding:12px;font-size:14px">
-        <span>Sign in with Google</span>
-      </button>
+      <form id="login-form" novalidate style="text-align:left">
+        <div class="form-field">
+          <label for="email-input">Email Address</label>
+          <input
+            id="email-input"
+            class="input"
+            type="email"
+            autocomplete="email"
+            placeholder="priyabratapatra2007@gmail.com"
+            required
+          />
+        </div>
 
-      <p id="status-msg" style="margin-top:16px;font-size:12.5px;color:#64748b"></p>
-      <p style="margin-top:14px;font-size:11.5px;color:#94a3b8">
-        Protected by Firebase Authentication, verified email check, and server-issued <code>owner: true</code> custom claim.
-        No password login. No service-account credentials in client code.
+        <div class="form-field">
+          <label for="password-input">Password</label>
+          <div style="display:flex;gap:6px;align-items:center">
+            <input
+              id="password-input"
+              class="input"
+              type="password"
+              autocomplete="current-password"
+              placeholder="Enter your password"
+              required
+              style="flex:1"
+            />
+            <button id="toggle-pw-btn" type="button" class="btn btn-sm" style="height:39px;padding:0 12px">Show</button>
+          </div>
+        </div>
+
+        <button id="login-btn" type="submit" class="btn btn-primary" style="width:100%;padding:12px;font-size:14px;margin-top:6px">
+          Sign In
+        </button>
+      </form>
+
+      <p id="status-msg" style="margin-top:14px;font-size:12.5px;color:#dc2626;min-height:18px"></p>
+
+      <p style="margin-top:10px;font-size:11.5px;color:#94a3b8">
+        Protected by Firebase Authentication and server-issued <code>owner: true</code> custom claim verification.
+        No public registration. No service-account credentials in client code.
       </p>
     </div>
   </div>
   <script type="module">
-    import { signInOwnerWithGoogle } from "./js/auth-guard.js";
-    const deniedBox = document.getElementById("denied-box");
-    const statusMsg = document.getElementById("status-msg");
-    const btn = document.getElementById("google-login-btn");
+    import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+    import { auth, signInOwnerWithEmail, verifyOwnerClaims } from "./js/auth-guard.js";
 
-    if (new URLSearchParams(location.search).get("denied") === "1") {
-      deniedBox.style.display = "block";
+    const form = document.getElementById("login-form");
+    const emailInput = document.getElementById("email-input");
+    const passwordInput = document.getElementById("password-input");
+    const togglePwBtn = document.getElementById("toggle-pw-btn");
+    const loginBtn = document.getElementById("login-btn");
+    const deniedPanel = document.getElementById("denied-panel");
+    const deniedDetail = document.getElementById("denied-detail");
+    const signoutBtn = document.getElementById("signout-btn");
+    const statusMsg = document.getElementById("status-msg");
+
+    function showAccessDenied(details) {
+      form.style.display = "none";
+      deniedPanel.style.display = "block";
+      statusMsg.textContent = "";
+      if (details?.email) {
+        const reason = !details.hasOwnerClaim
+          ? "missing server-issued owner: true claim"
+          : !details.isVerified
+            ? "email address is not verified"
+            : "not the authorized owner account";
+        deniedDetail.textContent = `Signed in as ${details.email} (${reason}).`;
+      }
     }
 
-    btn.onclick = async () => {
-      deniedBox.style.display = "none";
-      statusMsg.textContent = "Verifying Google account and owner claim…";
-      btn.disabled = true;
+    function showLoginForm() {
+      deniedPanel.style.display = "none";
+      form.style.display = "block";
+      passwordInput.value = "";
+    }
+
+    function friendlyAuthError(err) {
+      const code = err?.code || "";
+      if (code === "auth/invalid-credential" || code === "auth/wrong-password" || code === "auth/user-not-found") {
+        return "Invalid email address or password.";
+      }
+      if (code === "auth/invalid-email") {
+        return "Please enter a valid email address.";
+      }
+      if (code === "auth/too-many-requests") {
+        return "Too many failed attempts. Please wait and try again.";
+      }
+      if (code === "auth/user-disabled") {
+        return "This account has been disabled.";
+      }
+      return err?.message || "Sign-in failed.";
+    }
+
+    togglePwBtn.onclick = () => {
+      const isHidden = passwordInput.type === "password";
+      passwordInput.type = isHidden ? "text" : "password";
+      togglePwBtn.textContent = isHidden ? "Hide" : "Show";
+    };
+
+    signoutBtn.onclick = async () => {
+      signoutBtn.disabled = true;
       try {
-        await signInOwnerWithGoogle();
+        await signOut(auth);
+      } finally {
+        signoutBtn.disabled = false;
+        showLoginForm();
+        statusMsg.style.color = "#64748b";
+        statusMsg.textContent = "Signed out.";
+      }
+    };
+
+    let checkingSubmit = false;
+    onAuthStateChanged(auth, async (user) => {
+      if (checkingSubmit) return;
+      if (!user) {
+        if (new URLSearchParams(location.search).get("denied") === "1") {
+          deniedPanel.style.display = "block";
+        }
+        return;
+      }
+      const check = await verifyOwnerClaims(user);
+      if (check.ok) {
+        location.replace("dashboard.html");
+      } else {
+        showAccessDenied(check);
+      }
+    });
+
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      const email = emailInput.value.trim();
+      const password = passwordInput.value;
+
+      if (!email || !password) {
+        statusMsg.style.color = "#dc2626";
+        statusMsg.textContent = "Please enter both your email address and password.";
+        return;
+      }
+
+      statusMsg.style.color = "#64748b";
+      statusMsg.textContent = "Verifying credentials and owner claim…";
+      loginBtn.disabled = true;
+      checkingSubmit = true;
+
+      try {
+        await signInOwnerWithEmail(email, password);
         location.replace("dashboard.html");
       } catch (err) {
         if (err.code === "ACCESS_DENIED") {
-          deniedBox.style.display = "block";
-          statusMsg.textContent = "";
+          showAccessDenied(err.details);
         } else {
-          statusMsg.textContent = err.message || "Sign-in failed.";
+          statusMsg.style.color = "#dc2626";
+          statusMsg.textContent = friendlyAuthError(err);
         }
       } finally {
-        btn.disabled = false;
+        checkingSubmit = false;
+        loginBtn.disabled = false;
       }
     };
   </script>

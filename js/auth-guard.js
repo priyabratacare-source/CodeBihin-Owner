@@ -1,8 +1,7 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import {
   getAuth,
-  GoogleAuthProvider,
-  signInWithPopup,
+  signInWithEmailAndPassword,
   signOut,
   onAuthStateChanged,
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
@@ -14,8 +13,6 @@ export const app = initializeApp(FIREBASE_CONFIG);
 export const auth = getAuth(app);
 export const db = getFirestore(app);
 export const functions = getFunctions(app);
-export const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: "select_account" });
 
 export function callBackend(name, payload = {}) {
   const fn = httpsCallable(functions, name);
@@ -24,7 +21,7 @@ export function callBackend(name, payload = {}) {
 
 /**
  * Verifies STRICT server-issued owner authorization:
- * 1. Signed-in Firebase user
+ * 1. Signed-in Firebase Authentication user
  * 2. emailVerified === true
  * 3. email === "priyabratapatra2007@gmail.com"
  * 4. Server-issued custom claim { owner: true }
@@ -51,11 +48,15 @@ export async function verifyOwnerClaims(user) {
   return { ok: true, user, email };
 }
 
-export async function signInOwnerWithGoogle() {
-  const cred = await signInWithPopup(auth, googleProvider);
+/**
+ * Signs in with Firebase Email/Password authentication ONLY.
+ * No public registration and no Google Sign-In.
+ * Does NOT call any owner backend API unless verifyOwnerClaims() succeeds.
+ */
+export async function signInOwnerWithEmail(email, password) {
+  const cred = await signInWithEmailAndPassword(auth, String(email || "").trim(), String(password || ""));
   const check = await verifyOwnerClaims(cred.user);
   if (!check.ok) {
-    await signOut(auth);
     const err = new Error("ACCESS DENIED");
     err.code = "ACCESS_DENIED";
     err.details = check;
@@ -85,7 +86,6 @@ export function requireOwnerSession() {
       }
       const check = await verifyOwnerClaims(user);
       if (!check.ok) {
-        await signOut(auth);
         window.location.href = "login.html?denied=1";
         return;
       }

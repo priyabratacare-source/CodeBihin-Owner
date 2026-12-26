@@ -8,10 +8,10 @@ Standalone owner administration portal for the **CodeBihin Messaging Platform**.
 - **Authorized owner account:** `priyabratapatra2007@gmail.com` (requires `email_verified: true` AND server-issued custom claim `{ owner: true }`)
 
 ## Security Architecture
-- Google Sign-In ONLY (no password form, no hardcoded owner password).
+- Email Address and Password Sign-In ONLY (Google Sign-In removed; no public registration; no hardcoded owner password).
 - Never contains Firebase Admin SDK credentials, service-account keys, KMS keys, or HMAC secrets.
 - Every privileged action routes through verified Cloud Functions v2 callables on `codebihin-messaging`.
-- Any unauthorized Google account immediately sees **ACCESS DENIED** and is signed out.
+- Any authenticated account lacking the verified server-issued `owner: true` custom claim sees **ACCESS DENIED** with a **Sign Out** button and cannot access the dashboard.
 
 ## Deployment
 1. Create GitHub repository `priyabratacare-source/CodeBihin-Owner`.
