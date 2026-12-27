@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Live UI Studio (CB-LUCS) — CodeBihin Owner</title>
+  <link rel="icon" href="assets/logo.svg" />
+  <link rel="stylesheet" href="css/styles.css" />
+  <style>
+    .studio-grid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 22px; align-items: start; }
+    .phone-wrap { position: sticky; top: 82px; }
+    .phone-frame { width: 310px; margin: 0 auto; background: #0f172a; border-radius: 38px; padding: 12px; box-shadow: 0 24px 60px rgba(11,68,71,0.22); }
+    .phone-screen { background: #fff; border-radius: 28px; overflow: hidden; height: 560px; display: flex; flex-direction: column; }
+    .phone-header { padding: 18px 16px 14px; color: #fff; transition: background 0.2s ease; }
+    .phone-header .brand { font-size: 9px; font-weight: 800; letter-spacing: 0.08em; opacity: 0.82; }
+    .phone-header .title { font-size: 20px; font-weight: 800; }
+    .phone-sheet { flex: 1; background: #fff; border-radius: 22px 22px 0 0; margin-top: -12px; padding: 12px; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+    .phone-banner { padding: 8px 10px; border-radius: 10px; font-size: 11px; font-weight: 600; background: #e6f8f7; color: #0b4447; }
+    .phone-row { display: flex; align-items: center; gap: 9px; padding: 8px; border: 1px solid #eef3f5; border-radius: 14px; }
+    .phone-dot { width: 34px; height: 34px; border-radius: 999px; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 13px; color: #fff; flex-shrink: 0; }
+    .phone-nav { display: flex; justify-content: space-around; border-top: 1px solid #eef3f5; padding: 9px 4px; background: #fff; font-size: 10px; font-weight: 700; color: #647b82; }
+    .phone-nav .active { color: #0b4447; }
+    .tab-strip { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 16px; }
+    .tab-pill { border: 1px solid var(--border); background: #fff; border-radius: 999px; padding: 7px 14px; font-size: 12.5px; font-weight: 700; cursor: pointer; color: var(--text-secondary); }
+    .tab-pill.active { background: #0b4447; border-color: #0b4447; color: #fff; }
+    .field-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; }
+    .version-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--border-soft); flex-wrap: wrap; }
+    @media (max-width: 1080px) { .studio-grid { grid-template-columns: 1fr; } .phone-wrap { position: static; } }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar"></aside>
+    <div class="main-area">
+      <header class="topbar" id="topbar"></header>
+      <main class="content">
+        <div class="card" style="margin-bottom:18px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
+          <div>
+            <h2 style="margin:0;font-size:17px">CodeBihin Live UI Configuration System (CB-LUCS)</h2>
+            <div style="font-size:12.5px;color:var(--text-secondary);margin-top:2px">
+              Active: <strong id="active-ver-label">Loading…</strong> • Updates push live to Android & Web without APK reinstall.
+            </div>
+          </div>
+          <div class="btn-group">
+            <button id="btn-save-draft" class="btn">Save Draft</button>
+            <button id="btn-schedule" class="btn">Schedule</button>
+            <button id="btn-publish" class="btn btn-primary">Publish Live</button>
+          </div>
+        </div>
+
+        <div class="tab-strip">
+          <button class="tab-pill active" data-sec="sec-theme">Theme & Layout</button>
+          <button class="tab-pill" data-sec="sec-features">Features</button>
+          <button class="tab-pill" data-sec="sec-nav">Navigation</button>
+          <button class="tab-pill" data-sec="sec-rollout">Rollout</button>
+          <button class="tab-pill" data-sec="sec-versions">Versions & Rollback</button>
+        </div>
+
+        <div class="studio-grid">
+          <div class="card">
+            <!-- Theme & Layout -->
+            <div id="sec-theme" class="studio-sec">
+              <div class="card-header"><h2>Theme, Colors & Layout</h2></div>
+              <div class="field-grid">
+                <div class="form-field">
+                  <label>Primary Color (#RRGGBB)</label>
+                  <div style="display:flex;gap:8px"><input type="color" id="pick-primary" value="#1565D8" style="width:46px;padding:2px" /><input id="cfg-primaryColorHex" class="input" value="#1565D8" /></div>
+                </div>
+                <div class="form-field">
+                  <label>Secondary Color (#RRGGBB)</label>
+                  <div style="display:flex;gap:8px"><input type="color" id="pick-secondary" value="#0B4447" style="width:46px;padding:2px" /><input id="cfg-secondaryColorHex" class="input" value="#0B4447" /></div>
+                </div>
+                <div class="form-field">
+                  <label>Card Corner Radius (6–28 dp)</label>
+                  <input id="cfg-cardRadiusDp" type="number" min="6" max="28" class="input" value="16" />
+                </div>
+                <div class="form-field">
+                  <label>Font Scale (0.85–1.25)</label>
+                  <input id="cfg-fontScale" type="number" step="0.05" min="0.85" max="1.25" class="input" value="1.0" />
+                </div>
+                <div class="form-field">
+                  <label>Home Screen Layout</label>
+                  <select id="cfg-homeLayout">
+                    <option value="standard">Standard</option>
+                    <option value="compact">Compact</option>
+                    <option value="cards">Cards</option>
+                  </select>
+                </div>
+              </div>
+              <div class="toggle-row">
+                <div><strong>Show Top Banner Notice</strong><div class="desc">Display an optional announcement card on the Chats screen.</div></div>
+                <label class="switch"><input type="checkbox" id="cfg-bannerEnabled" /><span class="slider"></span></label>
+              </div>
+              <div class="form-field">
+                <label>Banner Notice Text</label>
+                <input id="cfg-appNotice" class="input" maxlength="500" placeholder="e.g. New group polls & Supabase file sharing are live!" />
+              </div>
+              <div class="toggle-row">
+                <div><strong>Maintenance Mode (Pre-Login Lock)</strong><div class="desc">Immediately shows Maintenance Screen before login or account status.</div></div>
+                <label class="switch"><input type="checkbox" id="cfg-maintenanceMode" /><span class="slider"></span></label>
+              </div>
+              <div class="form-field">
+                <label>Maintenance Message</label>
+                <textarea id="cfg-maintenanceMessage" rows="2" maxlength="500"></textarea>
+              </div>
+              <div class="form-field">
+                <label>Publish Note (for version history)</label>
+                <input id="cfg-note" class="input" maxlength="200" placeholder="Describe what changed in this version..." />
+              </div>
+            </div>
+
+            <!-- Features -->
+            <div id="sec-features" class="studio-sec" style="display:none">
+              <div class="card-header"><h2>Remote Feature Flags</h2></div>
+              <div class="toggle-row"><div><strong>Voice & Video Calling (WebRTC)</strong><div class="desc">Show or hide call buttons in chats.</div></div><label class="switch"><input type="checkbox" id="cfg-featureCalling" checked /><span class="slider"></span></label></div>
+              <div class="toggle-row"><div><strong>Live Location Sharing (Supabase)</strong><div class="desc">Allow sharing 30-min live GPS locations.</div></div><label class="switch"><input type="checkbox" id="cfg-featureLiveLocation" checked /><span class="slider"></span></label></div>
+              <div class="toggle-row"><div><strong>Media & File Sharing (Supabase)</strong><div class="desc">Allow image, PDF, and document uploads.</div></div><label class="switch"><input type="checkbox" id="cfg-featureMediaSharing" checked /><span class="slider"></span></label></div>
+              <div class="toggle-row"><div><strong>WhatsApp-Style Groups</strong><div class="desc">Enable or pause group tabs and creation.</div></div><label class="switch"><input type="checkbox" id="cfg-featureGroups" checked /><span class="slider"></span></label></div>
+              <div class="toggle-row"><div><strong>Google Drive Chat Backup</strong><div class="desc">Show encrypted Drive backup settings.</div></div><label class="switch"><input type="checkbox" id="cfg-featureBackup" checked /><span class="slider"></span></label></div>
+              <div class="toggle-row"><div><strong>Contacts Discovery</strong><div class="desc">Allow discovering approved CodeBihin users.</div></div><label class="switch"><input type="checkbox" id="cfg-featureContacts" checked /><span class="slider"></span></label></div>
+            </div>
+
+            <!-- Navigation -->
+            <div id="sec-nav" class="studio-sec" style="display:none">
+              <div class="card-header"><h2>Bottom Navigation Bar</h2></div>
+              <div class="toggle-row"><div><strong>Chats Tab</strong></div><label class="switch"><input type="checkbox" id="cfg-navShowChats" checked /><span class="slider"></span></label></div>
+              <div class="toggle-row"><div><strong>Groups Tab</strong></div><label class="switch"><input type="checkbox" id="cfg-navShowGroups" checked /><span class="slider"></span></label></div>
+              <div class="toggle-row"><div><strong>Contacts Tab</strong></div><label class="switch"><input type="checkbox" id="cfg-navShowContacts" checked /><span class="slider"></span></label></div>
+              <div class="toggle-row"><div><strong>Alerts / Notifications Tab</strong></div><label class="switch"><input type="checkbox" id="cfg-navShowAlerts" checked /><span class="slider"></span></label></div>
+              <div class="toggle-row"><div><strong>Settings Tab</strong></div><label class="switch"><input type="checkbox" id="cfg-navShowSettings" checked /><span class="slider"></span></label></div>
+            </div>
+
+            <!-- Rollout -->
+            <div id="sec-rollout" class="studio-sec" style="display:none">
+              <div class="card-header"><h2>Gradual Rollout & Targeting</h2></div>
+              <div class="form-field">
+                <label>Rollout Percentage</label>
+                <select id="cfg-rolloutPercent">
+                  <option value="10">10% of users (Canary)</option>
+                  <option value="25">25% of users</option>
+                  <option value="50">50% of users</option>
+                  <option value="100" selected>100% of users (Everyone)</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label>Specific Target UIDs (comma-separated, always included)</label>
+                <textarea id="cfg-targetUids" rows="3" placeholder="e.g. ShloMkhJCFbfaRmUPjSRqyYy5wj1, 3NALAVMYczcnGSwVLOQchDvFuPy1"></textarea>
+              </div>
+              <div class="form-field">
+                <label>Optional Scheduled Publication Time</label>
+                <input id="cfg-scheduleAt" type="datetime-local" class="input" />
+              </div>
+            </div>
+
+            <!-- Versions & Rollback -->
+            <div id="sec-versions" class="studio-sec" style="display:none">
+              <div class="card-header"><h2>Configuration Versions & Rollback</h2></div>
+              <div id="versions-list"><div class="empty-state">Loading version history…</div></div>
+            </div>
+          </div>
+
+          <!-- Real-time Android Preview -->
+          <div class="phone-wrap">
+            <div style="text-align:center;font-size:11.5px;font-weight:700;color:var(--text-secondary);margin-bottom:8px;text-transform:uppercase;letter-spacing:0.06em">Live Android Preview</div>
+            <div class="phone-frame">
+              <div class="phone-screen" id="preview-screen">
+                <div class="phone-header" id="prev-header" style="background:#1565D8">
+                  <div class="brand">CODEBIHIN</div>
+                  <div class="title">Chats</div>
+                </div>
+                <div class="phone-sheet" id="prev-sheet">
+                  <div id="prev-banner" class="phone-banner" style="display:none">Banner notice preview</div>
+                  <div class="phone-row" id="prev-card-1"><div class="phone-dot" id="prev-dot-1" style="background:#1565D8">A</div><div><div style="font-weight:700;font-size:12.5px">Admin</div><div style="font-size:11px;color:#647b82">Welcome to CodeBihin!</div></div></div>
+                  <div class="phone-row" id="prev-card-2"><div class="phone-dot" id="prev-dot-2" style="background:#0B4447">T</div><div><div style="font-weight:700;font-size:12.5px">CodeBihin Team</div><div style="font-size:11px;color:#647b82">Group • Live UI updated</div></div></div>
+                  <div class="phone-row" id="prev-card-3"><div class="phone-dot" id="prev-dot-3" style="background:#1565D8">C</div><div><div style="font-weight:700;font-size:12.5px">codex</div><div style="font-size:11px;color:#647b82">📍 Live location shared</div></div></div>
+                  <div id="prev-maint" style="display:none;margin:auto;text-align:center;padding:18px;color:#0b4447">
+                    <div style="font-size:32px">🛠️</div><strong>Maintenance Mode</strong>
+                    <div id="prev-maint-msg" style="font-size:11px;color:#647b82;margin-top:6px"></div>
+                  </div>
+                </div>
+                <div class="phone-nav" id="prev-nav"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+  <script type="module" src="js/pages/ui-studio.js"></script>
+</body>
+</html>

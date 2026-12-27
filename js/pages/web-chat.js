@@ -350,7 +350,23 @@ $("composer").addEventListener("submit", async (e) => {
   try { await sendMessagePayload({ text }); } catch (err) { alert(err.message); }
 });
 
-// Media & File uploads via Supabase
+// Media & File uploads via Supabase + store fileName registry in Firestore mediaFiles
+async function registerMediaInFirebase(up, bucket, mimeType) {
+  try {
+    await addDoc(collection(db, "mediaFiles"), {
+      ownerUid: currentUser.uid,
+      roomId: activeChat.id,
+      fileName: up.name,
+      supabaseBucket: bucket,
+      objectPath: up.path,
+      publicUrl: up.publicUrl,
+      mimeType: mimeType || "application/octet-stream",
+      sizeBytes: up.size || 0,
+      createdAtMs: Date.now(),
+    });
+  } catch (e) { console.warn("mediaFiles registry skipped:", e.message); }
+}
+
 $("btn-attach-img").onclick = () => $("pick-image").click();
 $("btn-attach-file").onclick = () => $("pick-file").click();
 $("pick-image").onchange = async (e) => {
@@ -359,6 +375,7 @@ $("pick-image").onchange = async (e) => {
   if (!file || !activeChat) return;
   try {
     const up = await uploadToSupabase("chat-media", activeChat.id, file);
+    await registerMediaInFirebase(up, "chat-media", file.type);
     await sendMessagePayload({ text: file.name || "Photo", messageType: "IMAGE", mediaUrl: up.publicUrl, mediaName: up.name });
   } catch (err) { alert(err.message); }
 };
@@ -368,6 +385,7 @@ $("pick-file").onchange = async (e) => {
   if (!file || !activeChat) return;
   try {
     const up = await uploadToSupabase("chat-files", activeChat.id, file);
+    await registerMediaInFirebase(up, "chat-files", file.type);
     await sendMessagePayload({ text: `File: ${up.name}`, messageType: "FILE", mediaUrl: up.publicUrl, mediaName: up.name });
   } catch (err) { alert(err.message); }
 };
@@ -397,10 +415,43 @@ $("btn-share-loc").onclick = () => {
   }, (err) => alert(err.message));
 };
 
-// Voice/Video Call Signaling Trigger
+// Firebase Call-ID Based Web Calling (stores callId in Firestore `calls/{callId}`)
+let unsubActiveCall = null;
+function openCallModal(callId, peerName, isVideo, isIncoming) {
+  $("modal-title").textContent = `${isVideo ? "Video" : "Voice"} Call • ID: ${callId.slice(0, 8)}`;
+  $("modal-body").innerHTML = `
+    <div style="text-align:center;padding:12px 0">
+      <div style="font-size:40px">${isVideo ? "🎥" : "📞"}</div>
+      <h3 style="margin:6px 0">${esc(peerName)}</h3>
+      <div id="call-status-txt" style="color:#647b82;font-size:13px;margin-bottom:14px">${isIncoming ? "Incoming call…" : "Ringing…"}</div>
+      <div style="font-size:11px;background:#f1f6f7;padding:6px 10px;border-radius:8px;margin-bottom:14px;word-break:break-all">Call ID: <code>${esc(callId)}</code></div>
+      <div style="display:flex;gap:8px;justify-content:center">
+        ${isIncoming ? `<button id="call-accept" class="btn btn-primary">Accept</button>` : ""}
+        <button id="call-hangup" class="btn" style="background:#dc2626;color:#fff">${isIncoming ? "Decline" : "End Call"}</button>
+      </div>
+    </div>
+  `;
+  $("modal-bg").classList.remove("hidden");
+  if (unsubActiveCall) unsubActiveCall();
+  unsubActiveCall = onSnapshot(doc(db, "calls", callId), (snap) => {
+    const st = snap.data()?.status || "ENDED";
+    const stEl = $("call-status-txt");
+    if (stEl) stEl.textContent = st === "CONNECTED" ? "Connected (Firebase Signaling Active)" : st;
+    if (st === "ENDED" || st === "REJECTED") {
+      if (unsubActiveCall) { unsubActiveCall(); unsubActiveCall = null; }
+      $("modal-bg").classList.add("hidden");
+    }
+  });
+  const acc = $("call-accept");
+  if (acc) acc.onclick = () => updateDoc(doc(db, "calls", callId), { status: "CONNECTED", updatedAtMs: Date.now() });
+  $("call-hangup").onclick = () => updateDoc(doc(db, "calls", callId), { status: isIncoming ? "REJECTED" : "ENDED", updatedAtMs: Date.now() });
+}
+
 async function triggerCall(isVideo) {
   if (!activeChat || activeChat.kind !== "dm") return;
-  const ref = await addDoc(collection(db, "calls"), {
+  const ref = doc(collection(db, "calls"));
+  await setDoc(ref, {
+    callId: ref.id,
     callerUid: currentUser.uid,
     callerName: myProfile?.displayName || "User",
     calleeUid: activeChat.peerUid,
@@ -409,10 +460,23 @@ async function triggerCall(isVideo) {
     status: "RINGING",
     createdAtMs: Date.now(),
   });
-  alert(`${isVideo ? "Video" : "Voice"} call signal sent to ${activeChat.title} (Call ID: ${ref.id}).`);
+  openCallModal(ref.id, activeChat.title, isVideo, false);
 }
 $("btn-call-audio").onclick = () => triggerCall(false);
 $("btn-call-video").onclick = () => triggerCall(true);
+
+// Listen for incoming Web calls addressed to me
+onAuthStateChanged(auth, (u) => {
+  if (!u) return;
+  onSnapshot(query(collection(db, "calls"), where("calleeUid", "==", u.uid), where("status", "==", "RINGING")), (snap) => {
+    const c = snap.docs[0];
+    if (c && !unsubActiveCall) {
+      const d = c.data();
+      showDesktopNotif("Incoming CodeBihin Call", `${d.callerName || "User"} is calling…`);
+      openCallModal(c.id, d.callerName || "User", !!d.isVideo, true);
+    }
+  }, () => {});
+});
 
 $("btn-clear-chat").onclick = async () => {
   if (!activeChat || activeChat.kind !== "dm") return;
