@@ -23,6 +23,7 @@ const NAV_ITEMS = [
   { href: "blocks.html", label: "Account Block Mgmt", id: "nav-blocks", icon: ICONS.blocks, badgeKey: "blockedAccounts" },
   { href: "restrictions.html", label: "Contact Restrictions", id: "nav-restrictions", icon: ICONS.restrictions },
   { group: "Messaging & Comms" },
+  { href: "chat.html", label: "Web Messaging", id: "nav-web-chat", icon: ICONS.chats },
   { href: "notifications.html", label: "Notifications Center", id: "nav-notifications", icon: ICONS.notifications, badgeKey: "scheduledNotifications" },
   { href: "chats.html", label: "Chat Management", id: "nav-chats", icon: ICONS.chats },
   { href: "support.html", label: "Support Inbox", id: "nav-support", icon: ICONS.support, badgeKey: "openSupportTickets" },

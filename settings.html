@@ -39,12 +39,41 @@
           <div class="toggle-row">
             <div>
               <strong>Maintenance Mode</strong>
-              <div class="desc">Temporarily lock protected app access with a maintenance notice.</div>
+              <div class="desc">Immediately locks app & web messaging pre-login with the custom maintenance screen below.</div>
             </div>
             <label class="switch"><input type="checkbox" id="opt-maintenanceMode" /><span class="slider"></span></label>
           </div>
+          <div class="toggle-row">
+            <div>
+              <strong>WebRTC Calling Enabled</strong>
+              <div class="desc">Reflects live in Android app without needing an APK update.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="opt-callingEnabled" /><span class="slider"></span></label>
+          </div>
+          <div class="toggle-row">
+            <div>
+              <strong>Live Location Sharing</strong>
+              <div class="desc">Enable or pause Supabase real-time location sharing in chats.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="opt-liveLocationEnabled" /><span class="slider"></span></label>
+          </div>
+          <div class="toggle-row">
+            <div>
+              <strong>Supabase Media & File Sharing</strong>
+              <div class="desc">Allow users to upload images and PDF/documents in chats.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="opt-mediaSharingEnabled" /><span class="slider"></span></label>
+          </div>
+          <div class="form-field" style="margin-top:16px">
+            <label for="opt-appNotice">Live App Banner Notice (reflects instantly without APK update)</label>
+            <input id="opt-appNotice" class="input" maxlength="500" placeholder="Optional announcement banner shown on the Chats screen..." />
+          </div>
+          <div class="form-field">
+            <label for="opt-maintenanceMessage">Custom Maintenance Message</label>
+            <textarea id="opt-maintenanceMessage" rows="2" maxlength="500" placeholder="CodeBihin is currently undergoing scheduled maintenance. Please check back shortly."></textarea>
+          </div>
           <div style="margin-top:20px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
-            <span id="settings-status" style="font-size:12.5px;color:#64748b">Changes save instantly when toggled.</span>
+            <span id="settings-status" style="font-size:12.5px;color:#647b82">Changes save instantly when toggled.</span>
             <button id="save-settings-btn" class="btn btn-primary">Save Settings</button>
           </div>
         </div>

@@ -3,7 +3,15 @@ import { db, requireOwnerSession } from "../auth-guard.js";
 import { updateSystemSettings } from "../owner-api.js";
 import { renderShell, showToast } from "../layout.js";
 
-const KEYS = ["requireApproval", "registrationEnabled", "messagingEnabled", "maintenanceMode"];
+const KEYS = [
+  "requireApproval",
+  "registrationEnabled",
+  "messagingEnabled",
+  "maintenanceMode",
+  "callingEnabled",
+  "liveLocationEnabled",
+  "mediaSharingEnabled",
+];
 
 function readFormValues() {
   return {
@@ -11,6 +19,11 @@ function readFormValues() {
     registrationEnabled: document.getElementById("opt-registrationEnabled").checked,
     messagingEnabled: document.getElementById("opt-messagingEnabled").checked,
     maintenanceMode: document.getElementById("opt-maintenanceMode").checked,
+    callingEnabled: document.getElementById("opt-callingEnabled").checked,
+    liveLocationEnabled: document.getElementById("opt-liveLocationEnabled").checked,
+    mediaSharingEnabled: document.getElementById("opt-mediaSharingEnabled").checked,
+    appNotice: document.getElementById("opt-appNotice").value.trim(),
+    maintenanceMessage: document.getElementById("opt-maintenanceMessage").value.trim(),
   };
 }
 
@@ -18,10 +31,10 @@ async function persistSettings(label = "System settings saved.") {
   const btn = document.getElementById("save-settings-btn");
   const statusEl = document.getElementById("settings-status");
   if (btn) btn.disabled = true;
-  if (statusEl) { statusEl.style.color = "#64748b"; statusEl.textContent = "Saving…"; }
+  if (statusEl) { statusEl.style.color = "#647b82"; statusEl.textContent = "Saving…"; }
   try {
     await updateSystemSettings(readFormValues());
-    if (statusEl) { statusEl.style.color = "#059669"; statusEl.textContent = `✓ Saved instantly at ${new Date().toLocaleTimeString()}`; }
+    if (statusEl) { statusEl.style.color = "#0d9488"; statusEl.textContent = `✓ Saved live at ${new Date().toLocaleTimeString()}`; }
     showToast(label, "success");
   } catch (e) {
     if (statusEl) { statusEl.style.color = "#dc2626"; statusEl.textContent = `Error: ${e.message}`; }
@@ -37,30 +50,28 @@ async function persistSettings(label = "System settings saved.") {
   renderShell("System Settings", user.email);
 
   const snap = await getDoc(doc(db, "systemSettings", "global"));
-  const data = snap.exists() ? snap.data() : {
-    requireApproval: true,
-    registrationEnabled: true,
-    messagingEnabled: true,
-    maintenanceMode: false,
-  };
+  const data = snap.exists() ? snap.data() : {};
 
   document.getElementById("opt-requireApproval").checked = data.requireApproval !== false;
   document.getElementById("opt-registrationEnabled").checked = data.registrationEnabled !== false;
   document.getElementById("opt-messagingEnabled").checked = data.messagingEnabled !== false;
   document.getElementById("opt-maintenanceMode").checked = data.maintenanceMode === true;
+  document.getElementById("opt-callingEnabled").checked = data.callingEnabled !== false;
+  document.getElementById("opt-liveLocationEnabled").checked = data.liveLocationEnabled !== false;
+  document.getElementById("opt-mediaSharingEnabled").checked = data.mediaSharingEnabled !== false;
+  document.getElementById("opt-appNotice").value = data.appNotice || "";
+  document.getElementById("opt-maintenanceMessage").value = data.maintenanceMessage || "";
 
-  // Instant save whenever any toggle is flipped
   KEYS.forEach((key) => {
     const el = document.getElementById(`opt-${key}`);
     el.onchange = async () => {
       try {
-        await persistSettings(`${key} updated instantly.`);
+        await persistSettings(`${key} updated live.`);
       } catch {
-        // Revert visual toggle if write failed
         el.checked = !el.checked;
       }
     };
   });
 
-  document.getElementById("save-settings-btn").onclick = () => persistSettings("All system settings saved & logged with IP.");
+  document.getElementById("save-settings-btn").onclick = () => persistSettings("All live app settings saved & logged.");
 })().catch((e) => showToast(e.message, "error"));

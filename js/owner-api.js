@@ -653,25 +653,29 @@ export async function updateTicketStatus(ticketId, status) {
 }
 
 export async function updateSystemSettings(settings) {
-  // Never store owner email/UID inside publicly readable systemSettings/global
-  await setDoc(
-    doc(db, "systemSettings", "global"),
-    {
-      requireApproval: Boolean(settings.requireApproval),
-      registrationEnabled: Boolean(settings.registrationEnabled),
-      messagingEnabled: Boolean(settings.messagingEnabled),
-      maintenanceMode: Boolean(settings.maintenanceMode),
-      updatedAt: serverTimestamp(),
-    },
-    { merge: true }
-  );
+  const payload = {
+    requireApproval: Boolean(settings.requireApproval),
+    registrationEnabled: Boolean(settings.registrationEnabled),
+    messagingEnabled: Boolean(settings.messagingEnabled),
+    maintenanceMode: Boolean(settings.maintenanceMode),
+    callingEnabled: settings.callingEnabled !== false,
+    liveLocationEnabled: settings.liveLocationEnabled !== false,
+    mediaSharingEnabled: settings.mediaSharingEnabled !== false,
+    maintenanceMessage: String(settings.maintenanceMessage || "").trim().slice(0, 500),
+    appNotice: String(settings.appNotice || "").trim().slice(0, 500),
+    updatedAt: serverTimestamp(),
+  };
+  await setDoc(doc(db, "systemSettings", "global"), payload, { merge: true });
   await writeAuditLog({
     action: "OWNER_UPDATED_SYSTEM_SETTINGS",
     metadata: {
-      requireApproval: Boolean(settings.requireApproval),
-      registrationEnabled: Boolean(settings.registrationEnabled),
-      messagingEnabled: Boolean(settings.messagingEnabled),
-      maintenanceMode: Boolean(settings.maintenanceMode),
+      requireApproval: payload.requireApproval,
+      registrationEnabled: payload.registrationEnabled,
+      messagingEnabled: payload.messagingEnabled,
+      maintenanceMode: payload.maintenanceMode,
+      callingEnabled: payload.callingEnabled,
+      liveLocationEnabled: payload.liveLocationEnabled,
+      mediaSharingEnabled: payload.mediaSharingEnabled,
     },
   });
 }
