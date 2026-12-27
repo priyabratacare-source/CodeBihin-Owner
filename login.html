@@ -3,71 +3,263 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Owner Sign In — CodeBihin</title>
+  <title>Sign In to Admin Panel — CodeBihin</title>
   <link rel="icon" href="assets/logo.svg" />
   <link rel="stylesheet" href="css/styles.css" />
+  <style>
+    .split-auth {
+      min-height: 100vh;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      background: #ffffff;
+    }
+    .split-left {
+      background: #ebedf5;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 40px;
+      position: relative;
+      overflow: hidden;
+    }
+    .split-illustration {
+      width: 100%;
+      max-width: 520px;
+      height: auto;
+      animation: floatSoft 6s ease-in-out infinite;
+    }
+    @keyframes floatSoft {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-6px); }
+    }
+    .split-right {
+      background: #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 40px 28px;
+    }
+    .split-form-wrap {
+      width: 100%;
+      max-width: 410px;
+      animation: fadeSlideUp 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+    @keyframes fadeSlideUp {
+      from { opacity: 0; transform: translateY(14px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .split-brand {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      margin-bottom: 6px;
+    }
+    .split-brand img {
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+    }
+    .split-brand-name {
+      font-size: 28px;
+      font-weight: 800;
+      color: #1565d8;
+      letter-spacing: -0.6px;
+    }
+    .split-subtitle {
+      text-align: center;
+      color: #4f5f78;
+      font-size: 14.5px;
+      font-weight: 500;
+      margin: 0 0 32px;
+    }
+    .split-label {
+      display: block;
+      font-size: 13px;
+      font-weight: 600;
+      color: #1e293b;
+      margin-bottom: 8px;
+    }
+    .split-input-group {
+      position: relative;
+      display: flex;
+      align-items: center;
+      background: #f2f3f5;
+      border: 1.5px solid transparent;
+      border-radius: 6px;
+      margin-bottom: 20px;
+      transition: background 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+    }
+    .split-input-group:focus-within {
+      background: #ffffff;
+      border-color: #3b50b2;
+      box-shadow: 0 0 0 3px rgba(59, 80, 178, 0.12);
+    }
+    .split-input {
+      width: 100%;
+      border: none;
+      background: transparent;
+      padding: 14px 14px;
+      font-size: 14.5px;
+      color: #0f172a;
+      font-family: inherit;
+      outline: none;
+    }
+    .split-input::placeholder { color: #7c8798; }
+    .split-icon-btn {
+      border: none;
+      background: transparent;
+      color: #6b7280;
+      cursor: pointer;
+      padding: 6px 10px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 4px;
+      transition: color 0.15s ease, background 0.15s ease;
+    }
+    .split-icon-btn:hover { color: #1e293b; background: rgba(15, 23, 42, 0.05); }
+    .split-login-btn {
+      width: 100%;
+      margin-top: 8px;
+      padding: 14px 18px;
+      border: none;
+      border-radius: 6px;
+      background: #3b50b2;
+      color: #ffffff;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.18s ease, transform 0.12s ease, box-shadow 0.18s ease;
+      box-shadow: 0 4px 12px rgba(59, 80, 178, 0.22);
+    }
+    .split-login-btn:hover { background: #2f4199; transform: translateY(-1px); }
+    .split-login-btn:active { transform: translateY(0); }
+    .split-login-btn:disabled { opacity: 0.65; cursor: not-allowed; transform: none; }
+    .split-status {
+      margin-top: 14px;
+      font-size: 13px;
+      text-align: center;
+      min-height: 20px;
+      color: #dc2626;
+    }
+    .split-footer {
+      margin-top: 22px;
+      font-size: 11.5px;
+      color: #94a3b8;
+      text-align: center;
+      line-height: 1.5;
+    }
+    @media (max-width: 900px) {
+      .split-auth { grid-template-columns: 1fr; }
+      .split-left { display: none; }
+      .split-right { min-height: 100vh; padding: 32px 22px; }
+    }
+  </style>
 </head>
 <body>
-  <div class="auth-page">
-    <div class="auth-card">
-      <img src="assets/logo.svg" alt="CodeBihin" />
-      <h1>CodeBihin Owner Portal</h1>
-      <p>Authorized owner sign-in only. No public registration.<br/><strong>owner.messaging.codebihin.in</strong></p>
+  <div class="split-auth">
+    <section class="split-left" aria-hidden="true">
+      <svg class="split-illustration" viewBox="0 0 600 440" xmlns="http://www.w3.org/2000/svg">
+        <!-- Window frame & soft sun -->
+        <path d="M165 300 V110 Q300 68 435 110 V300 Z" fill="#f7f8fc"/>
+        <circle cx="300" cy="126" r="24" fill="#ef6b7e"/>
+        <path d="M270 142 q12 -14 26 -6 q12 -10 24 0 q10 2 10 10 h-60 z" fill="#ffffff"/>
+        <line x1="250" y1="90" x2="250" y2="290" stroke="#ebedf5" stroke-width="5"/>
+        <line x1="350" y1="90" x2="350" y2="290" stroke="#ebedf5" stroke-width="5"/>
+        <!-- Desk -->
+        <polygon points="30,310 570,310 550,322 50,322" fill="#f9fafc"/>
+        <!-- Mug -->
+        <rect x="64" y="256" width="38" height="48" rx="6" fill="#181a28"/>
+        <path d="M102 268 h8 a8 8 0 0 1 0 18 h-8" fill="none" stroke="#181a28" stroke-width="5"/>
+        <text x="83" y="286" text-anchor="middle" fill="#ffffff" font-size="12" font-family="monospace">&lt;/&gt;</text>
+        <!-- Monitor -->
+        <rect x="190" y="156" width="210" height="140" rx="10" fill="#ffffff" stroke="#475569" stroke-width="4"/>
+        <line x1="190" y1="180" x2="400" y2="180" stroke="#e2e8f0" stroke-width="2"/>
+        <circle cx="364" cy="168" r="3.5" fill="#475569"/>
+        <circle cx="376" cy="168" r="3.5" fill="#475569"/>
+        <circle cx="388" cy="168" r="3.5" fill="#475569"/>
+        <rect x="206" y="165" width="16" height="2.5" rx="1" fill="#64748b"/>
+        <rect x="206" y="170" width="12" height="2.5" rx="1" fill="#64748b"/>
+        <!-- Code lines -->
+        <rect x="218" y="196" width="60" height="5" rx="2.5" fill="#6366f1"/>
+        <rect x="234" y="209" width="95" height="5" rx="2.5" fill="#818cf8"/>
+        <rect x="244" y="222" width="110" height="5" rx="2.5" fill="#6366f1"/>
+        <rect x="234" y="235" width="76" height="5" rx="2.5" fill="#818cf8"/>
+        <rect x="244" y="248" width="102" height="5" rx="2.5" fill="#6366f1"/>
+        <rect x="224" y="261" width="64" height="5" rx="2.5" fill="#818cf8"/>
+        <rect x="275" y="296" width="40" height="14" fill="#cbd5e1"/>
+        <!-- Keyboard -->
+        <rect x="235" y="303" width="120" height="9" rx="3" fill="#334155"/>
+        <!-- Left person -->
+        <path d="M105 340 L132 238 Q165 224 196 238 L228 292 L245 304 L224 316 L186 286 L180 340 Z" fill="#6366f1"/>
+        <circle cx="164" cy="198" r="24" fill="#fbc2c2"/>
+        <path d="M138 202 Q132 162 170 158 Q200 160 192 192 Q180 180 162 184 Q152 196 138 202 Z" fill="#181a28"/>
+        <path d="M90 302 Q155 292 222 302 Q212 368 156 372 Q100 368 90 302 Z" fill="#e5e7eb"/>
+        <path d="M90 302 Q155 292 222 302" fill="none" stroke="#cbd5e1" stroke-width="5"/>
+        <!-- Right person -->
+        <path d="M475 340 L452 242 Q420 226 392 242 L354 294 L336 306 L354 318 L398 286 L402 340 Z" fill="#6366f1"/>
+        <circle cx="422" cy="198" r="24" fill="#fbc2c2"/>
+        <path d="M446 202 Q452 160 416 158 Q390 160 398 192 Q418 180 434 192 Z" fill="#181a28"/>
+        <circle cx="446" cy="164" r="10" fill="#181a28"/>
+        <path d="M366 302 Q430 292 496 302 Q486 368 431 372 Q376 368 366 302 Z" fill="#e5e7eb"/>
+        <path d="M366 302 Q430 292 496 302" fill="none" stroke="#cbd5e1" stroke-width="5"/>
+      </svg>
+    </section>
 
-      <div id="denied-panel" style="display:none">
-        <div class="access-denied-box">
-          ACCESS DENIED<br/>
-          <span id="denied-detail" style="font-weight:400;font-size:12.5px">
-            This account is authenticated but lacks the verified server-issued <code>owner: true</code> claim.
-          </span>
+    <section class="split-right">
+      <div class="split-form-wrap">
+        <div class="split-brand">
+          <img src="assets/logo.svg" alt="CodeBihin" />
+          <span class="split-brand-name">CodeBihin</span>
         </div>
-        <button id="signout-btn" type="button" class="btn btn-danger" style="width:100%;padding:11px;font-size:14px">
-          Sign Out
-        </button>
-      </div>
+        <p class="split-subtitle">Sign In to Admin Panel</p>
 
-      <form id="login-form" novalidate style="text-align:left">
-        <div class="form-field">
-          <label for="email-input">Email Address</label>
-          <input
-            id="email-input"
-            class="input"
-            type="email"
-            autocomplete="email"
-            placeholder="Enter your email"
-            required
-          />
-        </div>
-
-        <div class="form-field">
-          <label for="password-input">Password</label>
-          <div style="display:flex;gap:6px;align-items:center">
-            <input
-              id="password-input"
-              class="input"
-              type="password"
-              autocomplete="current-password"
-              placeholder="Enter your password"
-              required
-              style="flex:1"
-            />
-            <button id="toggle-pw-btn" type="button" class="btn btn-sm" style="height:39px;padding:0 12px">Show</button>
+        <div id="denied-panel" style="display:none;text-align:center">
+          <div class="access-denied-box">
+            ACCESS DENIED<br/>
+            <span id="denied-detail" style="font-weight:400;font-size:12.5px">
+              This account is authenticated but lacks the verified server-issued <code>owner: true</code> claim.
+            </span>
           </div>
+          <button id="signout-btn" type="button" class="btn btn-danger" style="width:100%;padding:12px;font-size:14px">
+            Sign Out
+          </button>
         </div>
 
-        <button id="login-btn" type="submit" class="btn btn-primary" style="width:100%;padding:12px;font-size:14px;margin-top:6px">
-          Sign In
-        </button>
-      </form>
+        <form id="login-form" novalidate>
+          <label class="split-label" for="email-input">Email</label>
+          <div class="split-input-group">
+            <input id="email-input" class="split-input" type="email" autocomplete="email" placeholder="Enter your email" required />
+            <button id="clear-email-btn" type="button" class="split-icon-btn" aria-label="Clear email">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          </div>
 
-      <p id="status-msg" style="margin-top:14px;font-size:12.5px;color:#dc2626;min-height:18px"></p>
+          <label class="split-label" for="password-input">Password</label>
+          <div class="split-input-group">
+            <input id="password-input" class="split-input" type="password" autocomplete="current-password" placeholder="Your Password" required />
+            <button id="toggle-pw-btn" type="button" class="split-icon-btn" aria-label="Toggle password">
+              <svg id="eye-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+            <button id="clear-pw-btn" type="button" class="split-icon-btn" aria-label="Clear password">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          </div>
 
-      <p style="margin-top:10px;font-size:11.5px;color:#94a3b8">
-        Protected by Firebase Authentication and server-issued <code>owner: true</code> custom claim verification.
-        No public registration. No service-account credentials in client code.
-      </p>
-    </div>
+          <button id="login-btn" type="submit" class="split-login-btn">Login</button>
+        </form>
+
+        <p id="status-msg" class="split-status"></p>
+
+        <div class="split-footer">
+          Protected by Firebase Authentication &amp; server-issued <code>owner: true</code> claim.<br/>
+          Authorized owner only · No public registration
+        </div>
+      </div>
+    </section>
   </div>
+
   <script type="module">
     import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
     import { auth, signInOwnerWithEmail, verifyOwnerClaims } from "./js/auth-guard.js";
@@ -75,12 +267,21 @@
     const form = document.getElementById("login-form");
     const emailInput = document.getElementById("email-input");
     const passwordInput = document.getElementById("password-input");
+    const clearEmailBtn = document.getElementById("clear-email-btn");
+    const clearPwBtn = document.getElementById("clear-pw-btn");
     const togglePwBtn = document.getElementById("toggle-pw-btn");
     const loginBtn = document.getElementById("login-btn");
     const deniedPanel = document.getElementById("denied-panel");
     const deniedDetail = document.getElementById("denied-detail");
     const signoutBtn = document.getElementById("signout-btn");
     const statusMsg = document.getElementById("status-msg");
+
+    clearEmailBtn.onclick = () => { emailInput.value = ""; emailInput.focus(); };
+    clearPwBtn.onclick = () => { passwordInput.value = ""; passwordInput.focus(); };
+    togglePwBtn.onclick = () => {
+      const hidden = passwordInput.type === "password";
+      passwordInput.type = hidden ? "text" : "password";
+    };
 
     function showAccessDenied(details) {
       form.style.display = "none";
@@ -109,29 +310,15 @@
       if (code === "auth/invalid-credential" || code === "auth/wrong-password" || code === "auth/user-not-found") {
         return "Invalid email address or password.";
       }
-      if (code === "auth/invalid-email") {
-        return "Please enter a valid email address.";
-      }
-      if (code === "auth/too-many-requests") {
-        return "Too many failed attempts. Please wait and try again.";
-      }
-      if (code === "auth/user-disabled") {
-        return "This account has been disabled.";
-      }
+      if (code === "auth/invalid-email") return "Please enter a valid email address.";
+      if (code === "auth/too-many-requests") return "Too many failed attempts. Please wait and try again.";
+      if (code === "auth/user-disabled") return "This account has been disabled.";
       return err?.message || "Sign-in failed.";
     }
 
-    togglePwBtn.onclick = () => {
-      const isHidden = passwordInput.type === "password";
-      passwordInput.type = isHidden ? "text" : "password";
-      togglePwBtn.textContent = isHidden ? "Hide" : "Show";
-    };
-
     signoutBtn.onclick = async () => {
       signoutBtn.disabled = true;
-      try {
-        await signOut(auth);
-      } finally {
+      try { await signOut(auth); } finally {
         signoutBtn.disabled = false;
         showLoginForm();
         statusMsg.style.color = "#64748b";
@@ -149,36 +336,29 @@
         return;
       }
       const check = await verifyOwnerClaims(user);
-      if (check.ok) {
-        location.replace("dashboard.html");
-      } else {
-        showAccessDenied(check);
-      }
+      if (check.ok) location.replace("dashboard.html");
+      else showAccessDenied(check);
     });
 
     form.onsubmit = async (event) => {
       event.preventDefault();
       const email = emailInput.value.trim();
       const password = passwordInput.value;
-
       if (!email || !password) {
         statusMsg.style.color = "#dc2626";
         statusMsg.textContent = "Please enter both your email address and password.";
         return;
       }
-
-      statusMsg.style.color = "#64748b";
-      statusMsg.textContent = "Verifying credentials and owner claim…";
+      statusMsg.style.color = "#4f5f78";
+      statusMsg.textContent = "Verifying credentials…";
       loginBtn.disabled = true;
       checkingSubmit = true;
-
       try {
         await signInOwnerWithEmail(email, password);
         location.replace("dashboard.html");
       } catch (err) {
-        if (err.code === "ACCESS_DENIED") {
-          showAccessDenied(err.details);
-        } else {
+        if (err.code === "ACCESS_DENIED") showAccessDenied(err.details);
+        else {
           statusMsg.style.color = "#dc2626";
           statusMsg.textContent = friendlyAuthError(err);
         }
