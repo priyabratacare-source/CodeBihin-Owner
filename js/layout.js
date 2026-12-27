@@ -29,6 +29,7 @@ const NAV_ITEMS = [
   { href: "support.html", label: "Support Inbox", id: "nav-support", icon: ICONS.support, badgeKey: "openSupportTickets" },
   { group: "System" },
   { href: "ui-studio.html", label: "Live UI Studio (CB-LUCS)", id: "nav-ui-studio", icon: ICONS.dashboard },
+  { href: "ui-builder.html", label: "Dynamic Builder (CB-DIB)", id: "nav-ui-builder", icon: ICONS.settings },
   { href: "security.html", label: "Security & Audit Logs", id: "nav-security", icon: ICONS.security },
   { href: "settings.html", label: "System Settings", id: "nav-settings", icon: ICONS.settings },
 ];

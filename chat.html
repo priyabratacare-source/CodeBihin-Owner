@@ -229,6 +229,10 @@
     </section>
 
     <main class="chat-pane">
+      <div id="net-status-bar" class="notice-bar hidden" style="background:#fef3c7;color:#92400e;font-weight:700;display:flex;justify-content:space-between;align-items:center">
+        <span>⚠️ Offline — reconnecting automatically…</span>
+        <button id="btn-net-retry" class="btn btn-ghost" style="padding:3px 9px;font-size:11px">Retry now</button>
+      </div>
       <div id="app-notice" class="notice-bar hidden"></div>
       <div class="chat-head">
         <div class="chat-head-left">

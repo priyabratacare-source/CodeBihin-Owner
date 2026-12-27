@@ -23,6 +23,7 @@ import {
   serverTimestamp,
   increment,
   arrayUnion,
+  arrayRemove,
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { FIREBASE_CONFIG } from "../firebase-config.js";
 import { uploadToSupabase, upsertLiveLocation } from "../supabase-config.js";
@@ -626,6 +627,19 @@ async function setupPeerConnection(callId, isCaller) {
     $("remote-video").classList.remove("hidden");
     $("call-avatar-wrap").classList.add("hidden");
   };
+  pc.oniceconnectionstatechange = () => {
+    if (!pc) return;
+    const st = pc.iceConnectionState;
+    if (st === "connected" || st === "completed") {
+      $("call-status-label").textContent = "Connected";
+    } else if (st === "disconnected") {
+      $("call-status-label").textContent = "Reconnecting audio/video…";
+      try { pc.restartIce?.(); } catch {}
+    } else if (st === "failed") {
+      $("call-status-label").textContent = "Connection lost — retrying…";
+      try { pc.restartIce?.(); } catch {}
+    }
+  };
   const outCol = collection(db, "calls", callId, isCaller ? "offerCandidates" : "answerCandidates");
   const inCol = collection(db, "calls", callId, isCaller ? "answerCandidates" : "offerCandidates");
   pc.onicecandidate = (ev) => { if (ev.candidate) addDoc(outCol, ev.candidate.toJSON()).catch(() => {}); };
@@ -633,7 +647,7 @@ async function setupPeerConnection(callId, isCaller) {
     snap.docChanges().forEach((chg) => {
       if (chg.type === "added") pc?.addIceCandidate(new RTCIceCandidate(chg.doc.data())).catch(() => {});
     });
-  }));
+  }, () => {}));
 }
 
 async function openCallScreen({ callId, peerUid, peerName, isVideo, isIncoming }) {
@@ -833,26 +847,216 @@ $("btn-clear-chat").onclick = async () => {
   $("messages").innerHTML = `<div class="empty-chat"><p>Chat cleared from your view.</p></div>`;
 };
 
-$("btn-group-info").onclick = async () => {
-  if (!activeChat || activeChat.kind !== "group") return;
-  $("modal-title").textContent = `${activeChat.title} • Info`;
-  $("modal-body").innerHTML = "Loading members…";
-  $("modal-bg").classList.remove("hidden");
-  const snap = await getDocs(collection(db, "groups", activeChat.id, "members"));
-  const members = snap.docs.map((d) => d.data());
-  $("modal-body").innerHTML = `
-    <div style="font-size:12px;color:var(--muted);margin-bottom:10px">${members.length} members</div>
-    ${members.map((m) => `<div class="chat-row"><div class="avatar">${esc((m.displayName || "M").slice(0, 1).toUpperCase())}</div><div class="row-meta"><div class="row-name">${esc(m.displayName || m.userId)}</div><div class="row-sub">${esc(m.role || "MEMBER")}</div></div></div>`).join("")}
-    <button id="g-copy-invite" class="btn btn-primary" style="width:100%;margin-top:12px">Copy Invite Link</button>
-  `;
-  $("g-copy-invite").onclick = async () => {
-    const token = Math.random().toString(36).slice(2, 14);
-    await setDoc(doc(db, "groups", activeChat.id, "invitations", token), { token, active: true, maxUses: 0, useCount: 0, createdBy: currentUser.uid, createdAtMs: Date.now() });
-    const link = `https://codebihin.in/join/${activeChat.id}?token=${token}`;
-    navigator.clipboard?.writeText(link);
-    alert("Invite link copied: " + link);
+function syncNetBanner() {
+  const bar = $("net-status-bar");
+  if (!bar) return;
+  const offline = !navigator.onLine;
+  bar.classList.toggle("hidden", !offline);
+  bar.style.display = offline ? "flex" : "none";
+}
+window.addEventListener("offline", syncNetBanner);
+window.addEventListener("online", () => {
+  syncNetBanner();
+  if (currentUser) startListeners();
+  if (activeChat) openChat(activeChat);
+  if (pc && (pc.iceConnectionState === "disconnected" || pc.iceConnectionState === "failed")) {
+    try { pc.restartIce?.(); } catch {}
+  }
+});
+if ($("btn-net-retry")) {
+  $("btn-net-retry").onclick = () => {
+    syncNetBanner();
+    if (currentUser) startListeners();
+    if (activeChat) openChat(activeChat);
   };
-};
+}
+syncNetBanner();
+
+async function renderGroupInfoModal() {
+  if (!activeChat || activeChat.kind !== "group") return;
+  const gid = activeChat.id;
+  $("modal-title").textContent = `${activeChat.title} • Group Info`;
+  $("modal-body").innerHTML = "Loading group details…";
+  $("modal-bg").classList.remove("hidden");
+
+  const [gSnap, mSnap] = await Promise.all([
+    getDoc(doc(db, "groups", gid)),
+    getDocs(collection(db, "groups", gid, "members")),
+  ]);
+  const gData = gSnap.data() || {};
+  const members = mSnap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => {
+    const rank = { OWNER: 0, ADMIN: 1, MODERATOR: 2, MEMBER: 3, RESTRICTED: 4 };
+    return (rank[a.role] ?? 3) - (rank[b.role] ?? 3);
+  });
+  const me = members.find((m) => m.id === currentUser.uid || m.userId === currentUser.uid);
+  const myRole = gData.ownerId === currentUser.uid ? "OWNER" : (me?.role || "MEMBER");
+  const isOwnerRole = myRole === "OWNER";
+  const isAdmin = isOwnerRole || myRole === "ADMIN";
+  const isMod = myRole === "MODERATOR";
+
+  const roleBadge = (r, restricted) => {
+    if (restricted || r === "RESTRICTED") return `<span style="background:#fee2e2;color:#991b1b;font-size:10px;padding:2px 7px;border-radius:99px;font-weight:700">Suspended</span>`;
+    if (r === "OWNER") return `<span style="background:#d1fae5;color:#065f46;font-size:10px;padding:2px 7px;border-radius:99px;font-weight:700">Owner</span>`;
+    if (r === "ADMIN") return `<span style="background:#ccfbf1;color:#115e59;font-size:10px;padding:2px 7px;border-radius:99px;font-weight:700">Group admin</span>`;
+    if (r === "MODERATOR") return `<span style="background:#e0f2fe;color:#075985;font-size:10px;padding:2px 7px;border-radius:99px;font-weight:700">Moderator</span>`;
+    return "";
+  };
+
+  $("modal-body").innerHTML = `
+    <div style="font-size:12px;color:var(--muted);margin-bottom:10px">
+      ${members.length} members • ${esc(gData.privacy || "PRIVATE")}
+      ${gData.description ? `<div style="margin-top:3px;color:var(--text)">${esc(gData.description)}</div>` : ""}
+    </div>
+    ${isAdmin ? `
+      <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">
+        <button id="g-add-member" class="btn btn-primary" style="flex:1;padding:8px">+ Add Member</button>
+        <button id="g-copy-invite" class="btn btn-ghost" style="flex:1;padding:8px">🔗 Invite Link</button>
+      </div>
+    ` : ""}
+    <div style="display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap">
+      <button class="btn btn-ghost g-chip" data-f="ALL" style="padding:4px 10px;font-size:11px">All</button>
+      <button class="btn btn-ghost g-chip" data-f="ADMINS" style="padding:4px 10px;font-size:11px">Admins</button>
+      <button class="btn btn-ghost g-chip" data-f="MODS" style="padding:4px 10px;font-size:11px">Moderators</button>
+      <button class="btn btn-ghost g-chip" data-f="RESTRICTED" style="padding:4px 10px;font-size:11px">Suspended</button>
+    </div>
+    <input id="g-mem-search" class="search-pill" placeholder="Search members…" style="margin-bottom:8px;width:100%" />
+    <div id="g-mem-list" style="max-height:260px;overflow-y:auto"></div>
+    <hr style="border:none;border-top:1px solid var(--border);margin:12px 0" />
+    <div style="display:flex;flex-direction:column;gap:7px">
+      <button id="g-exit" class="btn btn-ghost" style="color:#dc2626;text-align:left">↩ Exit Group</button>
+      <button id="g-report" class="btn btn-ghost" style="color:#dc2626;text-align:left">👎 Report Group</button>
+      ${isOwnerRole ? `<button id="g-delete" class="btn" style="background:#dc2626;color:#fff">🗑 Delete Group (Owner)</button>` : ""}
+    </div>
+  `;
+
+  const paintMembers = (filter = "ALL", q = "") => {
+    const filtered = members.filter((m) => {
+      const fOk = filter === "ALL" ? true
+        : filter === "ADMINS" ? (m.role === "OWNER" || m.role === "ADMIN")
+        : filter === "MODS" ? m.role === "MODERATOR"
+        : (m.restricted || m.role === "RESTRICTED");
+      const qOk = !q || (m.displayName || "").toLowerCase().includes(q.toLowerCase());
+      return fOk && qOk;
+    });
+    const listEl = $("g-mem-list");
+    listEl.innerHTML = filtered.map((m) => {
+      const isMe = m.userId === currentUser.uid || m.id === currentUser.uid;
+      const canAct = !isMe && m.role !== "OWNER" && (isAdmin || (isMod && m.role === "MEMBER"));
+      const isRest = m.restricted || m.role === "RESTRICTED";
+      return `
+        <div class="chat-row" style="cursor:default;align-items:flex-start;padding:8px">
+          <div class="avatar" style="width:36px;height:36px;font-size:13px">${esc((m.displayName || "M").slice(0, 1).toUpperCase())}</div>
+          <div class="row-meta" style="flex:1">
+            <div class="row-name" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+              ${esc(m.displayName || m.id)}${isMe ? " (You)" : ""} ${roleBadge(m.role, m.restricted)}
+            </div>
+            ${canAct ? `
+              <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:5px">
+                <button class="btn btn-ghost" data-act="restrict" data-uid="${esc(m.id)}" data-cur="${isRest ? 1 : 0}" style="padding:3px 7px;font-size:10.5px">${isRest ? "Unsuspend" : "Suspend"}</button>
+                ${isAdmin ? `
+                  <button class="btn btn-ghost" data-act="admin" data-uid="${esc(m.id)}" data-cur="${m.role === "ADMIN" ? 1 : 0}" style="padding:3px 7px;font-size:10.5px">${m.role === "ADMIN" ? "Demote Admin" : "Make Admin"}</button>
+                  <button class="btn btn-ghost" data-act="mod" data-uid="${esc(m.id)}" data-cur="${m.role === "MODERATOR" ? 1 : 0}" style="padding:3px 7px;font-size:10.5px">${m.role === "MODERATOR" ? "Remove Mod" : "Make Mod"}</button>
+                  <button class="btn btn-ghost" data-act="remove" data-uid="${esc(m.id)}" style="padding:3px 7px;font-size:10.5px;color:#dc2626">Remove</button>
+                ` : ""}
+              </div>
+            ` : ""}
+          </div>
+        </div>
+      `;
+    }).join("") || `<div style="padding:12px;color:var(--muted);font-size:12px">No matching members.</div>`;
+
+    listEl.querySelectorAll("[data-act]").forEach((btn) => {
+      btn.onclick = async () => {
+        const tUid = btn.dataset.uid;
+        try {
+          if (btn.dataset.act === "restrict") {
+            const next = btn.dataset.cur !== "1";
+            await updateDoc(doc(db, "groups", gid, "members", tUid), { restricted: next, role: next ? "RESTRICTED" : "MEMBER" });
+          } else if (btn.dataset.act === "admin") {
+            await updateDoc(doc(db, "groups", gid, "members", tUid), { role: btn.dataset.cur === "1" ? "MEMBER" : "ADMIN", restricted: false });
+          } else if (btn.dataset.act === "mod") {
+            await updateDoc(doc(db, "groups", gid, "members", tUid), { role: btn.dataset.cur === "1" ? "MEMBER" : "MODERATOR", restricted: false });
+          } else if (btn.dataset.act === "remove") {
+            await updateDoc(doc(db, "groups", gid), { memberIds: arrayRemove(tUid), memberCount: increment(-1), updatedAt: serverTimestamp() });
+            await deleteDoc(doc(db, "groups", gid, "members", tUid));
+          }
+          renderGroupInfoModal();
+        } catch (err) {
+          alert("Action denied: " + err.message);
+        }
+      };
+    });
+  };
+
+  let curFilter = "ALL";
+  paintMembers(curFilter, "");
+  $("modal-body").querySelectorAll(".g-chip").forEach((ch) => {
+    ch.onclick = () => { curFilter = ch.dataset.f; paintMembers(curFilter, $("g-mem-search").value); };
+  });
+  $("g-mem-search").oninput = (e) => paintMembers(curFilter, e.target.value);
+
+  if ($("g-copy-invite")) {
+    $("g-copy-invite").onclick = async () => {
+      const token = Math.random().toString(36).slice(2, 14);
+      await setDoc(doc(db, "groups", gid, "invitations", token), { token, active: true, maxUses: 0, useCount: 0, createdBy: currentUser.uid, createdAtMs: Date.now() });
+      const link = `https://codebihin.in/join/${gid}?token=${token}`;
+      navigator.clipboard?.writeText(link);
+      alert("Invite link copied: " + link);
+    };
+  }
+  if ($("g-add-member")) {
+    $("g-add-member").onclick = async () => {
+      const dir = await loadDirectory();
+      const existing = new Set(members.map((m) => m.id));
+      const cands = dir.filter((u) => !existing.has(u.uid));
+      $("modal-body").innerHTML = `
+        <div style="font-weight:700;margin-bottom:8px">Add Approved User</div>
+        ${cands.map((u) => `<div class="chat-row add-u" data-uid="${esc(u.uid)}" data-name="${esc(u.displayName || "User")}"><div class="avatar">${esc((u.displayName || "U").slice(0, 1).toUpperCase())}</div><div class="row-meta"><div class="row-name">${esc(u.displayName || u.uid)}</div></div><span>+</span></div>`).join("") || `<p style="color:var(--muted)">No new approved users available.</p>`}
+        <button id="g-back-info" class="btn btn-ghost" style="width:100%;margin-top:10px">← Back</button>
+      `;
+      $("g-back-info").onclick = renderGroupInfoModal;
+      $("modal-body").querySelectorAll(".add-u").forEach((r) => {
+        r.onclick = async () => {
+          try {
+            await setDoc(doc(db, "groups", gid, "members", r.dataset.uid), {
+              userId: r.dataset.uid, displayName: r.dataset.name, photoUrl: "", role: "MEMBER", status: "ACTIVE", muted: false, restricted: false, joinedAtMs: Date.now(),
+            });
+            await updateDoc(doc(db, "groups", gid), { memberIds: arrayUnion(r.dataset.uid), memberCount: increment(1), updatedAt: serverTimestamp() });
+            renderGroupInfoModal();
+          } catch (err) { alert(err.message); }
+        };
+      });
+    };
+  }
+  $("g-exit").onclick = async () => {
+    if (!confirm("Exit this group?")) return;
+    try {
+      await updateDoc(doc(db, "groups", gid), { memberIds: arrayRemove(currentUser.uid), memberCount: increment(-1), updatedAt: serverTimestamp() });
+      await deleteDoc(doc(db, "groups", gid, "members", currentUser.uid));
+      $("modal-bg").classList.add("hidden");
+      activeChat = null;
+      $("messages").innerHTML = `<div class="empty-chat"><p>You exited the group.</p></div>`;
+    } catch (err) { alert(err.message); }
+  };
+  $("g-report").onclick = async () => {
+    const reason = prompt("Reason for reporting this group:") || "Reported by member";
+    await addDoc(collection(db, "groups", gid, "auditLogs"), { actorUid: currentUser.uid, action: "GROUP_REPORTED", targetUid: gid, note: reason.slice(0, 300), createdAtMs: Date.now() }).catch(() => {});
+    alert("Group report logged.");
+  };
+  if ($("g-delete")) {
+    $("g-delete").onclick = async () => {
+      if (!confirm("Permanently delete this group for ALL members?")) return;
+      try {
+        await deleteDoc(doc(db, "groups", gid));
+        $("modal-bg").classList.add("hidden");
+        activeChat = null;
+        $("messages").innerHTML = `<div class="empty-chat"><p>Group deleted permanently.</p></div>`;
+      } catch (err) { alert("Only owner can delete: " + err.message); }
+    };
+  }
+}
+
+$("btn-group-info").onclick = renderGroupInfoModal;
 
 async function loadDirectory() {
   const snap = await getDocs(query(collection(db, "publicProfiles"), where("accountStatus", "==", "APPROVED")));
