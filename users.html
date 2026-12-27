@@ -36,34 +36,61 @@
     </div>
   </div>
 
-  <!-- User Profile & Edit Modal -->
+  <!-- User Profile & Chats Modal -->
   <div class="modal-backdrop" id="profile-modal">
-    <div class="modal" role="dialog" aria-modal="true" style="max-width:500px">
-      <h3 id="pm-title">User Profile</h3>
-      <div id="pm-meta" style="font-size:12px;color:#64748b;margin-bottom:14px"></div>
-      <div class="form-field">
-        <label for="pm-name">Display Name</label>
-        <input id="pm-name" class="input" maxlength="80" />
-      </div>
-      <div class="form-field">
-        <label for="pm-status">Account Status</label>
-        <select id="pm-status">
-          <option value="APPROVED">APPROVED</option>
-          <option value="PENDING_APPROVAL">PENDING_APPROVAL</option>
-          <option value="SUSPENDED">SUSPENDED (Auto-logout active session)</option>
-          <option value="BLOCKED">BLOCKED (Auto-logout active session)</option>
-          <option value="REJECTED">REJECTED</option>
-        </select>
-      </div>
-      <div class="form-field">
-        <label for="pm-reason">Reason / Admin Note</label>
-        <input id="pm-reason" class="input" maxlength="500" placeholder="Optional reason (shown to suspended/blocked users)" />
-      </div>
-      <div class="modal-actions" style="justify-content:space-between">
-        <button class="btn btn-sm" id="pm-force-logout">Force Logout</button>
+    <div class="modal" role="dialog" aria-modal="true" style="max-width:680px;max-height:90vh;overflow-y:auto">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:8px">
+        <h3 id="pm-title" style="margin:0">User Profile</h3>
         <div class="btn-group">
-          <button class="btn" id="pm-cancel">Close</button>
-          <button class="btn btn-primary" id="pm-save">Save Changes</button>
+          <button type="button" class="btn btn-primary btn-sm" id="pm-tab-profile">Profile Details</button>
+          <button type="button" class="btn btn-sm" id="pm-tab-chats">User Chats</button>
+        </div>
+      </div>
+      <div id="pm-meta" style="font-size:12px;color:#64748b;margin-bottom:14px"></div>
+
+      <div id="pm-panel-profile">
+        <div class="form-field">
+          <label for="pm-name">Display Name</label>
+          <input id="pm-name" class="input" maxlength="80" />
+        </div>
+        <div class="form-field">
+          <label for="pm-phone">Mobile Number (Owner can add or update, no OTP needed)</label>
+          <input id="pm-phone" class="input" maxlength="20" placeholder="e.g. +919412345678 or 9412345678" />
+        </div>
+        <div class="form-field">
+          <label for="pm-status">Account Status</label>
+          <select id="pm-status">
+            <option value="APPROVED">APPROVED</option>
+            <option value="PENDING_APPROVAL">PENDING_APPROVAL</option>
+            <option value="SUSPENDED">SUSPENDED (Auto-logout active session)</option>
+            <option value="BLOCKED">BLOCKED (Auto-logout active session)</option>
+            <option value="REJECTED">REJECTED</option>
+          </select>
+        </div>
+        <div class="form-field">
+          <label for="pm-reason">Reason / Admin Note</label>
+          <input id="pm-reason" class="input" maxlength="500" placeholder="Optional reason (shown to suspended/blocked users)" />
+        </div>
+        <div class="modal-actions" style="justify-content:space-between">
+          <button class="btn btn-sm" id="pm-force-logout">Force Logout</button>
+          <div class="btn-group">
+            <button class="btn" id="pm-cancel">Close</button>
+            <button class="btn btn-primary" id="pm-save">Save Changes</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="pm-panel-chats" style="display:none">
+        <div style="display:grid;grid-template-columns:200px minmax(0,1fr);gap:12px;min-height:260px">
+          <div id="pm-conv-list" style="border:1px solid #e2e8f0;border-radius:10px;overflow-y:auto;max-height:360px">
+            <div class="empty-state" style="padding:18px">Loading chats…</div>
+          </div>
+          <div id="pm-msg-list" style="border:1px solid #e2e8f0;border-radius:10px;padding:12px;overflow-y:auto;max-height:360px;background:#f8fafc">
+            <div class="empty-state" style="padding:18px">Select a conversation to inspect messages.</div>
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button class="btn" id="pm-chats-close">Close</button>
         </div>
       </div>
     </div>

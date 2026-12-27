@@ -394,7 +394,7 @@ export async function forceLogoutUser(targetUid, reason = "") {
   });
 }
 
-export async function updateUserProfileOwner(targetUid, { displayName, accountStatus, reason = "" }) {
+export async function updateUserProfileOwner(targetUid, { displayName, phoneNumber, accountStatus, reason = "" }) {
   const cleanName = String(displayName || "").trim();
   if (cleanName.length < 2 || cleanName.length > 80) {
     throw new Error("Display name must be between 2 and 80 characters.");
@@ -412,6 +412,19 @@ export async function updateUserProfileOwner(targetUid, { displayName, accountSt
     accountStatus,
     updatedAt: serverTimestamp(),
   };
+  const rawPhone = String(phoneNumber || "").trim();
+  if (rawPhone) {
+    const cleaned = rawPhone.replace(/[^\d+]/g, "");
+    const e164 = cleaned.startsWith("+") ? cleaned : `+91${cleaned.replace(/^0+/, "")}`;
+    if (!/^\+[1-9]\d{6,14}$/.test(e164)) {
+      throw new Error("Enter a valid mobile number (e.g. +919412345678 or 9412345678).");
+    }
+    const digits = e164.slice(1);
+    const national = digits.startsWith("91") && digits.length === 12 ? digits.slice(2) : digits.slice(-10);
+    updates.phoneE164Masked = `${e164.slice(0, 3)}••••${e164.slice(-3)}`;
+    updates.phonePacket = national.slice(0, 2) || "00";
+    updates.phone = e164;
+  }
   if (accountStatus === "BLOCKED") {
     updates.blockReason = String(reason || "Blocked by administration.").slice(0, 500);
     updates.blockedByUid = auth.currentUser.uid;
@@ -448,7 +461,7 @@ export async function updateUserProfileOwner(targetUid, { displayName, accountSt
     action: "OWNER_EDITED_USER_PROFILE",
     targetUid,
     reason: String(reason || `Updated name=${cleanName}, status=${accountStatus}`).slice(0, 500),
-    metadata: { displayName: cleanName, accountStatus },
+    metadata: { displayName: cleanName, accountStatus, phoneUpdated: Boolean(rawPhone) },
   });
 }
 

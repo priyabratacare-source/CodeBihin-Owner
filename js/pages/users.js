@@ -1,4 +1,4 @@
-import { collection, query, limit, getDocs } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import { collection, query, where, limit, getDocs, orderBy } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { db, requireOwnerSession } from "../auth-guard.js";
 import {
   blockAccount,
@@ -12,21 +12,97 @@ import {
 import { renderShell, escapeHtml, formatDate, showToast, confirmDialog } from "../layout.js";
 
 let allUsers = [];
-let editingUid = null;
+let editingUser = null;
 
-function openProfileModal(u) {
-  editingUid = u.uid;
+function switchTab(tab) {
+  const isProfile = tab === "profile";
+  document.getElementById("pm-panel-profile").style.display = isProfile ? "block" : "none";
+  document.getElementById("pm-panel-chats").style.display = isProfile ? "none" : "block";
+  document.getElementById("pm-tab-profile").className = isProfile ? "btn btn-primary btn-sm" : "btn btn-sm";
+  document.getElementById("pm-tab-chats").className = isProfile ? "btn btn-sm" : "btn btn-primary btn-sm";
+  if (!isProfile && editingUser) loadUserChats(editingUser.uid);
+}
+
+async function loadUserChats(uid) {
+  const convEl = document.getElementById("pm-conv-list");
+  const msgEl = document.getElementById("pm-msg-list");
+  convEl.innerHTML = `<div class="empty-state" style="padding:18px">Loading chats…</div>`;
+  msgEl.innerHTML = `<div class="empty-state" style="padding:18px">Select a conversation to view messages.</div>`;
+  try {
+    const snap = await getDocs(query(collection(db, "conversations"), where("participants", "array-contains", uid), limit(50)));
+    if (snap.empty) {
+      convEl.innerHTML = `<div class="empty-state" style="padding:18px">No chats found for this user.</div>`;
+      return;
+    }
+    const docs = snap.docs.sort((a, b) => (b.data().updatedAt?.toMillis?.() || 0) - (a.data().updatedAt?.toMillis?.() || 0));
+    convEl.innerHTML = docs.map((d) => {
+      const c = d.data();
+      const peerUid = (c.participants || []).find((p) => p !== uid) || "";
+      const peerName = c.participantInfo?.[peerUid]?.displayName || peerUid || "Peer";
+      return `
+        <div class="ticket-item" data-conv="${escapeHtml(d.id)}" data-peer="${escapeHtml(peerName)}">
+          <div style="font-weight:600;font-size:13px">${escapeHtml(peerName)}</div>
+          <div style="font-size:11px;color:#64748b">${escapeHtml((c.lastMessageText || "No messages").slice(0, 40))}</div>
+        </div>
+      `;
+    }).join("");
+    convEl.querySelectorAll("[data-conv]").forEach((node) => {
+      node.onclick = async () => {
+        convEl.querySelectorAll("[data-conv]").forEach((n) => n.classList.remove("active"));
+        node.classList.add("active");
+        await loadConversationMessages(node.dataset.conv, uid, node.dataset.peer);
+      };
+    });
+  } catch (e) {
+    convEl.innerHTML = `<div class="empty-state" style="padding:18px;color:#dc2626">${escapeHtml(e.message)}</div>`;
+  }
+}
+
+async function loadConversationMessages(convId, selectedUid, peerName) {
+  const msgEl = document.getElementById("pm-msg-list");
+  msgEl.innerHTML = `<div class="empty-state" style="padding:18px">Loading messages…</div>`;
+  try {
+    const snap = await getDocs(query(collection(db, "conversations", convId, "messages"), orderBy("createdAtMs", "asc"), limit(150)));
+    if (snap.empty) {
+      msgEl.innerHTML = `<div class="empty-state" style="padding:18px">No messages in this conversation.</div>`;
+      return;
+    }
+    msgEl.innerHTML = snap.docs.map((d) => {
+      const m = d.data();
+      const isSelectedUser = m.senderUid === selectedUid;
+      const body = m.text || (m.encryption ? "[Encrypted message]" : "[Empty]");
+      return `
+        <div style="margin-bottom:8px;display:flex;flex-direction:column;align-items:${isSelectedUser ? "flex-end" : "flex-start"}">
+          <div style="max-width:85%;padding:8px 11px;border-radius:12px;font-size:13px;background:${isSelectedUser ? "#1565d8" : "#e2e8f0"};color:${isSelectedUser ? "#ffffff" : "#0f172a"}">
+            ${escapeHtml(body)}
+          </div>
+          <div style="font-size:10.5px;color:#64748b;margin-top:2px">
+            ${escapeHtml(isSelectedUser ? (editingUser?.displayName || "User") : peerName)} • ${formatDate(m.createdAt || m.createdAtMs)}
+          </div>
+        </div>
+      `;
+    }).join("");
+    msgEl.scrollTop = msgEl.scrollHeight;
+  } catch (e) {
+    msgEl.innerHTML = `<div class="empty-state" style="padding:18px;color:#dc2626">${escapeHtml(e.message)}</div>`;
+  }
+}
+
+function openProfileModal(u, initialTab = "profile") {
+  editingUser = u;
   const st = u.accountStatus || "PENDING_APPROVAL";
-  document.getElementById("pm-title").textContent = `Edit Profile — ${u.displayName || "User"}`;
-  document.getElementById("pm-meta").textContent = `UID: ${u.uid} • Email: ${u.email || "—"} • Mobile: ${u.phoneE164Masked || u.phone || "—"}`;
+  document.getElementById("pm-title").textContent = `${u.displayName || "User"}`;
+  document.getElementById("pm-meta").textContent = `UID: ${u.uid} • Email: ${u.email || "—"} • Mobile: ${u.phone || u.phoneE164Masked || "—"}`;
   document.getElementById("pm-name").value = u.displayName || "";
+  document.getElementById("pm-phone").value = u.phone || "";
   document.getElementById("pm-status").value = st;
   document.getElementById("pm-reason").value = u.blockReason || u.suspendReason || u.rejectionReason || "";
   document.getElementById("profile-modal").classList.add("open");
+  switchTab(initialTab);
 }
 
 function closeProfileModal() {
-  editingUid = null;
+  editingUser = null;
   document.getElementById("profile-modal").classList.remove("open");
 }
 
@@ -52,14 +128,15 @@ function render() {
     const st = u.accountStatus || "PENDING_APPROVAL";
     return `
       <tr>
-        <td><strong>${escapeHtml(u.displayName || "Unnamed")}</strong><div style="font-size:11px;color:#64748b">${escapeHtml(u.uid)}</div></td>
+        <td style="cursor:pointer" data-edit="${escapeHtml(u.uid)}"><strong style="color:#1565d8">${escapeHtml(u.displayName || "Unnamed")}</strong><div style="font-size:11px;color:#64748b">${escapeHtml(u.uid)}</div></td>
         <td>${escapeHtml(u.email)}</td>
-        <td>${escapeHtml(u.phoneE164Masked || u.phone || "—")}</td>
+        <td>${escapeHtml(u.phone || u.phoneE164Masked || "—")}</td>
         <td><span class="status-pill status-${escapeHtml(st)}">${escapeHtml(st)}</span></td>
         <td>${formatDate(u.createdAt)}</td>
         <td>
           <div class="btn-group">
-            <button class="btn btn-primary btn-sm" data-edit="${escapeHtml(u.uid)}">View / Edit</button>
+            <button class="btn btn-primary btn-sm" data-edit="${escapeHtml(u.uid)}">Profile</button>
+            <button class="btn btn-sm" data-chats="${escapeHtml(u.uid)}">Chats</button>
             ${st !== "BLOCKED"
               ? `<button class="btn btn-sm" data-block="${escapeHtml(u.uid)}">Block</button>`
               : `<button class="btn btn-success btn-sm" data-unblock="${escapeHtml(u.uid)}">Unblock</button>`}
@@ -76,7 +153,13 @@ function render() {
   tbody.querySelectorAll("[data-edit]").forEach((btn) => {
     btn.onclick = () => {
       const u = allUsers.find((x) => x.uid === btn.dataset.edit);
-      if (u) openProfileModal(u);
+      if (u) openProfileModal(u, "profile");
+    };
+  });
+  tbody.querySelectorAll("[data-chats]").forEach((btn) => {
+    btn.onclick = () => {
+      const u = allUsers.find((x) => x.uid === btn.dataset.chats);
+      if (u) openProfileModal(u, "chats");
     };
   });
   tbody.querySelectorAll("[data-block]").forEach((btn) => {
@@ -111,7 +194,7 @@ function render() {
   });
   tbody.querySelectorAll("[data-delete]").forEach((btn) => {
     btn.onclick = async () => {
-      const res = await confirmDialog({ title: "Delete User Profile Records?", message: "Deletes Firestore profile & index docs. In free Spark mode, also remove the Firebase Auth user manually in Firebase Console if desired.", confirmLabel: "Delete", danger: true, askReason: true });
+      const res = await confirmDialog({ title: "Delete User Profile Records?", message: "Deletes Firestore profile & index docs.", confirmLabel: "Delete", danger: true, askReason: true });
       if (!res) return;
       try { await deleteUserAccount(btn.dataset.delete, res.reason); showToast("User profile deleted.", "success"); await loadData(); }
       catch (e) { showToast(e.message, "error"); }
@@ -132,23 +215,27 @@ async function loadData() {
   document.getElementById("search-input").oninput = render;
   document.getElementById("status-filter").onchange = render;
   document.getElementById("pm-cancel").onclick = closeProfileModal;
+  document.getElementById("pm-chats-close").onclick = closeProfileModal;
+  document.getElementById("pm-tab-profile").onclick = () => switchTab("profile");
+  document.getElementById("pm-tab-chats").onclick = () => switchTab("chats");
   document.getElementById("pm-force-logout").onclick = async () => {
-    if (!editingUid) return;
+    if (!editingUser) return;
     try {
-      await forceLogoutUser(editingUid, document.getElementById("pm-reason").value.trim());
+      await forceLogoutUser(editingUser.uid, document.getElementById("pm-reason").value.trim());
       showToast("Force logout signal sent to user's device.", "success");
       closeProfileModal();
       await loadData();
     } catch (e) { showToast(e.message, "error"); }
   };
   document.getElementById("pm-save").onclick = async () => {
-    if (!editingUid) return;
+    if (!editingUser) return;
     const displayName = document.getElementById("pm-name").value.trim();
+    const phoneNumber = document.getElementById("pm-phone").value.trim();
     const accountStatus = document.getElementById("pm-status").value;
     const reason = document.getElementById("pm-reason").value.trim();
     try {
-      await updateUserProfileOwner(editingUid, { displayName, accountStatus, reason });
-      showToast("User profile updated & logged.", "success");
+      await updateUserProfileOwner(editingUser.uid, { displayName, phoneNumber, accountStatus, reason });
+      showToast("User profile & mobile number updated.", "success");
       closeProfileModal();
       await loadData();
     } catch (e) { showToast(e.message, "error"); }
