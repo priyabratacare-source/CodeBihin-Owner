@@ -363,7 +363,28 @@ function openChat(target) {
   $("active-avatar").textContent = (target.title || "C").slice(0, 1).toUpperCase();
   $("active-title").textContent = target.title;
   $("active-sub").textContent = target.sub || "";
-  $("composer").classList.remove("hidden");
+  const acctStatus = String(myProfile?.accountStatus || "APPROVED").toUpperCase();
+  const isAcctBlocked = acctStatus === "SUSPENDED" || acctStatus === "BLOCKED" || acctStatus === "REJECTED" || acctStatus === "PENDING_APPROVAL";
+  let blockReason = isAcctBlocked
+    ? `Your account is ${acctStatus.replace(/_/g, " ")}. You cannot send messages.`
+    : (settings.messagingEnabled === false ? "Messaging is temporarily paused by administration." : "");
+
+  if (!blockReason && target.kind === "group") {
+    getDoc(doc(db, "groups", target.id, "members", currentUser.uid)).then((mSnap) => {
+      const md = mSnap.data();
+      if (md && (md.restricted === true || md.role === "RESTRICTED")) {
+        $("composer").classList.add("hidden");
+        $("app-notice").textContent = "You are suspended in this group and cannot send messages.";
+        $("app-notice").classList.remove("hidden");
+      }
+    }).catch(() => {});
+  }
+
+  $("composer").classList.toggle("hidden", !!blockReason);
+  if (blockReason) {
+    $("app-notice").textContent = blockReason;
+    $("app-notice").classList.remove("hidden");
+  }
   $("btn-clear-chat").classList.toggle("hidden", target.kind !== "dm");
   $("btn-group-info").classList.toggle("hidden", target.kind !== "group");
   const showCall = target.kind === "dm" && settings.callingEnabled !== false;

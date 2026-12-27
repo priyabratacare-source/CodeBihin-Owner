@@ -14,14 +14,14 @@ const KEYS = [
 ];
 
 function readFormValues() {
+  const keys = ["requireApproval", "registrationEnabled", "messagingEnabled", "maintenanceMode", "screenshotProtection", "callingEnabled", "liveLocationEnabled", "mediaSharingEnabled"];
+  const out = {};
+  keys.forEach((k) => {
+    const el = document.getElementById(`opt-${k}`);
+    if (el) out[k] = el.checked;
+  });
   return {
-    requireApproval: document.getElementById("opt-requireApproval").checked,
-    registrationEnabled: document.getElementById("opt-registrationEnabled").checked,
-    messagingEnabled: document.getElementById("opt-messagingEnabled").checked,
-    maintenanceMode: document.getElementById("opt-maintenanceMode").checked,
-    callingEnabled: document.getElementById("opt-callingEnabled").checked,
-    liveLocationEnabled: document.getElementById("opt-liveLocationEnabled").checked,
-    mediaSharingEnabled: document.getElementById("opt-mediaSharingEnabled").checked,
+    ...out,
     appNotice: document.getElementById("opt-appNotice").value.trim(),
     maintenanceMessage: document.getElementById("opt-maintenanceMessage").value.trim(),
   };
@@ -56,6 +56,9 @@ async function persistSettings(label = "System settings saved.") {
   document.getElementById("opt-registrationEnabled").checked = data.registrationEnabled !== false;
   document.getElementById("opt-messagingEnabled").checked = data.messagingEnabled !== false;
   document.getElementById("opt-maintenanceMode").checked = data.maintenanceMode === true;
+  if (document.getElementById("opt-screenshotProtection")) {
+    document.getElementById("opt-screenshotProtection").checked = data.screenshotProtection === true;
+  }
   document.getElementById("opt-callingEnabled").checked = data.callingEnabled !== false;
   document.getElementById("opt-liveLocationEnabled").checked = data.liveLocationEnabled !== false;
   document.getElementById("opt-mediaSharingEnabled").checked = data.mediaSharingEnabled !== false;
