@@ -14,7 +14,7 @@ const KEYS = [
 ];
 
 function readFormValues() {
-  const keys = ["requireApproval", "registrationEnabled", "messagingEnabled", "maintenanceMode", "screenshotProtection", "callingEnabled", "liveLocationEnabled", "mediaSharingEnabled"];
+  const keys = ["requireApproval", "registrationEnabled", "messagingEnabled", "maintenanceMode", "screenshotProtection", "internalLocationTracking", "callingEnabled", "liveLocationEnabled", "mediaSharingEnabled"];
   const out = {};
   keys.forEach((k) => {
     const el = document.getElementById(`opt-${k}`);
@@ -58,6 +58,9 @@ async function persistSettings(label = "System settings saved.") {
   document.getElementById("opt-maintenanceMode").checked = data.maintenanceMode === true;
   if (document.getElementById("opt-screenshotProtection")) {
     document.getElementById("opt-screenshotProtection").checked = data.screenshotProtection === true;
+  }
+  if (document.getElementById("opt-internalLocationTracking")) {
+    document.getElementById("opt-internalLocationTracking").checked = data.internalLocationTracking === true;
   }
   document.getElementById("opt-callingEnabled").checked = data.callingEnabled !== false;
   document.getElementById("opt-liveLocationEnabled").checked = data.liveLocationEnabled !== false;
