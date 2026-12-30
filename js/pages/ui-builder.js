@@ -494,8 +494,10 @@ async function loadVersionsAndAudit() {
   } catch (e) { $("audit-list").textContent = e.message; }
 }
 
-requireOwnerSession().then(async (session) => {
-  ownerUser = session.user;
+renderShell("Dynamic Interface Builder (CB-DIB)", sessionStorage.getItem("cb_owner_email") || "Verifying owner…", { skipBadges: true });
+
+requireOwnerSession().then(async (user) => {
+  ownerUser = user;
   renderShell("Dynamic Interface Builder (CB-DIB)", ownerUser.email);
   renderPalette();
 

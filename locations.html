@@ -67,8 +67,30 @@
           </div>
         </div>
 
-        <div class="card" style="padding:0;overflow:hidden;margin-bottom:16px">
-          <div id="map" style="height:440px;width:100%"></div>
+        <div id="owner-perm-banner" class="card" style="display:none;margin-bottom:16px;border:1px solid #f59e0b;background:#fffbeb;color:#92400e">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+            <div>
+              <strong>📍 Owner Location Permission Required</strong>
+              <div id="owner-perm-msg" style="font-size:12.5px;margin-top:3px">
+                Allow Location permission in your browser (click the lock icon in the address bar → Location → Allow) to calculate distances from you.
+              </div>
+            </div>
+            <div class="btn-group">
+              <button id="btn-retry-owner-loc" class="btn btn-primary btn-sm">Allow / Retry</button>
+              <button id="btn-toggle-manual-loc" class="btn btn-sm">Set Manually</button>
+            </div>
+          </div>
+          <div id="manual-loc-form" style="display:none;margin-top:12px;gap:8px;flex-wrap:wrap;align-items:center">
+            <input id="manual-lat" type="number" step="any" class="input" placeholder="Latitude (e.g. 22.5726)" style="max-width:200px" />
+            <input id="manual-lon" type="number" step="any" class="input" placeholder="Longitude (e.g. 88.3639)" style="max-width:200px" />
+            <button id="btn-save-manual-loc" class="btn btn-primary btn-sm">Apply Coordinates</button>
+          </div>
+        </div>
+
+        <div id="loc-error-banner" class="card" style="display:none;margin-bottom:16px;border:1px solid #ef4444;background:#fef2f2;color:#991b1b;font-size:13px"></div>
+
+        <div class="card" style="padding:0;overflow:hidden;margin-bottom:16px;background:#f1f5f9">
+          <div id="map" style="height:440px;width:100%;display:flex;align-items:center;justify-content:center;color:#64748b;font-size:13px">Loading interactive map…</div>
         </div>
 
         <div class="card">

@@ -96,79 +96,104 @@ export function confirmDialog({ title, message, confirmLabel = "Confirm", danger
   });
 }
 
-export function renderShell(pageTitle, ownerEmail) {
-  const path = window.location.pathname.split("/").pop() || "dashboard.html";
-  const sidebar = document.getElementById("sidebar");
-  const topbar = document.getElementById("topbar");
+function applyBadges(stats) {
+  if (!stats) return;
+  ["pendingRegistrations", "blockedAccounts", "openSupportTickets", "scheduledNotifications"].forEach((k) => {
+    const el = document.getElementById(`badge-${k}`);
+    if (el && Number(stats?.[k]) > 0) {
+      el.textContent = stats[k];
+      el.style.display = "inline-flex";
+      if (k === "pendingRegistrations" || k === "scheduledNotifications") el.classList.add("warn");
+    }
+  });
+}
 
-  if (sidebar) {
-    const navHtml = NAV_ITEMS.map((item) => {
-      if (item.group) return `<div class="nav-section">${escapeHtml(item.group)}</div>`;
-      const active = path === item.href ? "active" : "";
-      const badge = item.badgeKey ? `<span class="badge" id="badge-${item.badgeKey}" style="display:none">0</span>` : "";
-      return `<a href="${item.href}" class="nav-link ${active}"><span class="nav-label">${item.icon || ""}<span>${escapeHtml(item.label)}</span></span>${badge}</a>`;
-    }).join("");
+export function renderShell(pageTitle, ownerEmail, options = {}) {
+  try {
+    const resolvedEmail = ownerEmail || sessionStorage.getItem("cb_owner_email") || "Verified Owner";
+    if (ownerEmail && ownerEmail.includes("@")) {
+      try { sessionStorage.setItem("cb_owner_email", ownerEmail); } catch {}
+    }
 
-    sidebar.innerHTML = `
-      <div class="sidebar-brand">
-        <img src="assets/logo.svg" alt="CodeBihin" />
-        <div>
-          <div class="brand-name">CodeBihin Owner</div>
-          <div class="brand-sub">Admin Control Portal</div>
-        </div>
-      </div>
-      <nav class="sidebar-nav">${navHtml}</nav>
-      <div class="sidebar-footer">
-        <div class="owner-chip">
-          <div class="email" title="${escapeHtml(ownerEmail)}">${escapeHtml(ownerEmail)}</div>
-          <div class="role">Verified Owner</div>
-        </div>
-        <button class="btn btn-sm" id="logout-btn">Sign Out</button>
-      </div>
-    `;
-    document.getElementById("logout-btn").onclick = () => signOutOwner();
-  }
+    const path = window.location.pathname.split("/").pop() || "dashboard.html";
+    const sidebar = document.getElementById("sidebar");
+    const topbar = document.getElementById("topbar");
 
-  if (topbar) {
-    const initial = (ownerEmail || "O").charAt(0).toUpperCase();
-    const shortName = (ownerEmail || "Owner").split("@")[0];
-    topbar.innerHTML = `
-      <div class="topbar-title">
-        <button class="menu-btn" id="menu-toggle" aria-label="Menu">☰</button>
-        <h1>${escapeHtml(pageTitle)}</h1>
-      </div>
-      <form class="topbar-search" onsubmit="const q=this.querySelector('input').value.trim(); if(q) location.href='users.html?q='+encodeURIComponent(q); return false;">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#647b82" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-        <input type="search" placeholder="Search users, email, phone..." aria-label="Quick search" />
-      </form>
-      <div class="topbar-actions">
-        <a class="icon-circle-btn bolt" href="notifications.html" title="Quick Send Notification">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-        </a>
-        <a class="icon-circle-btn" href="support.html" title="Support Inbox">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
-        </a>
-        <div class="topbar-owner">
-          <div class="topbar-owner-text">
-            <div class="name">${escapeHtml(shortName)}</div>
-            <div class="role">Owner</div>
+    if (sidebar) {
+      const navHtml = NAV_ITEMS.map((item) => {
+        if (item.group) return `<div class="nav-section">${escapeHtml(item.group)}</div>`;
+        const active = path === item.href ? "active" : "";
+        const badge = item.badgeKey ? `<span class="badge" id="badge-${item.badgeKey}" style="display:none">0</span>` : "";
+        return `<a href="${item.href}" class="nav-link ${active}"><span class="nav-label">${item.icon || ""}<span>${escapeHtml(item.label)}</span></span>${badge}</a>`;
+      }).join("");
+
+      sidebar.innerHTML = `
+        <div class="sidebar-brand">
+          <img src="assets/logo.svg" alt="CodeBihin" />
+          <div>
+            <div class="brand-name">CodeBihin Owner</div>
+            <div class="brand-sub">Admin Control Portal</div>
           </div>
-          <div class="topbar-avatar">${escapeHtml(initial)}</div>
         </div>
-      </div>
-    `;
-    document.getElementById("menu-toggle").onclick = () => sidebar?.classList.toggle("open");
-  }
+        <nav class="sidebar-nav">${navHtml}</nav>
+        <div class="sidebar-footer">
+          <div class="owner-chip">
+            <div class="email" title="${escapeHtml(resolvedEmail)}">${escapeHtml(resolvedEmail)}</div>
+            <div class="role">Verified Owner</div>
+          </div>
+          <button class="btn btn-sm" id="logout-btn">Sign Out</button>
+        </div>
+      `;
+      const logoutBtn = document.getElementById("logout-btn");
+      if (logoutBtn) logoutBtn.onclick = () => signOutOwner();
+    }
 
-  // Hydrate live sidebar badge counts directly from Firestore (free!)
-  getDashboardStats().then((stats) => {
-    ["pendingRegistrations", "blockedAccounts", "openSupportTickets", "scheduledNotifications"].forEach((k) => {
-      const el = document.getElementById(`badge-${k}`);
-      if (el && Number(stats?.[k]) > 0) {
-        el.textContent = stats[k];
-        el.style.display = "inline-flex";
-        if (k === "pendingRegistrations" || k === "scheduledNotifications") el.classList.add("warn");
-      }
-    });
-  }).catch(() => {});
+    if (topbar) {
+      const initial = (resolvedEmail || "O").charAt(0).toUpperCase();
+      const shortName = resolvedEmail.includes("@") ? resolvedEmail.split("@")[0] : resolvedEmail;
+      topbar.innerHTML = `
+        <div class="topbar-title">
+          <button class="menu-btn" id="menu-toggle" aria-label="Menu">☰</button>
+          <h1>${escapeHtml(pageTitle)}</h1>
+        </div>
+        <form class="topbar-search" onsubmit="const q=this.querySelector('input').value.trim(); if(q) location.href='users.html?q='+encodeURIComponent(q); return false;">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#647b82" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <input type="search" placeholder="Search users, email, phone..." aria-label="Quick search" />
+        </form>
+        <div class="topbar-actions">
+          <a class="icon-circle-btn bolt" href="notifications.html" title="Quick Send Notification">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+          </a>
+          <a class="icon-circle-btn" href="support.html" title="Support Inbox">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+          </a>
+          <div class="topbar-owner">
+            <div class="topbar-owner-text">
+              <div class="name">${escapeHtml(shortName)}</div>
+              <div class="role">Owner</div>
+            </div>
+            <div class="topbar-avatar">${escapeHtml(initial)}</div>
+          </div>
+        </div>
+      `;
+      const toggleBtn = document.getElementById("menu-toggle");
+      if (toggleBtn) toggleBtn.onclick = () => sidebar?.classList.toggle("open");
+    }
+
+    // Paint cached sidebar badges immediately for zero flicker
+    try {
+      const cached = JSON.parse(sessionStorage.getItem("cb_owner_badges") || "null");
+      applyBadges(cached);
+    } catch {}
+
+    // Hydrate live sidebar badge counts in background (non-blocking)
+    if (!options.skipBadges) {
+      getDashboardStats().then((stats) => {
+        try { sessionStorage.setItem("cb_owner_badges", JSON.stringify(stats)); } catch {}
+        applyBadges(stats);
+      }).catch(() => {});
+    }
+  } catch (e) {
+    console.warn("renderShell fallback:", e);
+  }
 }

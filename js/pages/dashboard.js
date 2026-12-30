@@ -3,9 +3,43 @@ import { db, requireOwnerSession } from "../auth-guard.js";
 import { getDashboardStats, approveRegistration, rejectRegistration, dispatchDueScheduledNotifications } from "../owner-api.js";
 import { renderShell, escapeHtml, formatDate, showToast, confirmDialog } from "../layout.js";
 
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from "../supabase-config.js";
+
+renderShell("Dashboard", sessionStorage.getItem("cb_owner_email") || "Verifying owner…", { skipBadges: true });
+
+function prefetchLocationsBackground() {
+  Promise.allSettled([
+    fetch(`${SUPABASE_URL}/rest/v1/live_locations?room_id=eq.internal_map&order=updated_at_ms.desc`, {
+      headers: {
+        apikey: SUPABASE_PUBLISHABLE_KEY,
+        Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}`,
+      },
+    }).then((r) => (r.ok ? r.json() : [])),
+    getDocs(collection(db, "publicProfiles")),
+  ]).then(([locRes, usersRes]) => {
+    const users = {};
+    const locByUid = new Map();
+    if (usersRes.status === "fulfilled") {
+      usersRes.value.docs.forEach((d) => { users[d.id] = d.data(); });
+    }
+    if (locRes.status === "fulfilled" && Array.isArray(locRes.value)) {
+      locRes.value.forEach((r) => locByUid.set(r.user_id, r));
+    }
+    Object.entries(users).forEach(([uid, u]) => {
+      if (!locByUid.has(uid)) {
+        locByUid.set(uid, { user_id: uid, display_name: u.displayName || u.email || uid, latitude: null, longitude: null, updated_at_ms: 0 });
+      }
+    });
+    try {
+      sessionStorage.setItem("cb_locations_cache_v1", JSON.stringify({ rows: [...locByUid.values()], users, ts: Date.now() }));
+    } catch {}
+  }).catch(() => {});
+}
+
 async function load() {
   const user = await requireOwnerSession();
   renderShell("Dashboard", user.email);
+  prefetchLocationsBackground();
 
   // Auto-dispatch overdue scheduled notifications smoothly on dashboard open
   try {
