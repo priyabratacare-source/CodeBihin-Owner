@@ -5,11 +5,17 @@ import {
   updateNotification,
   deleteNotification,
   dispatchDueScheduledNotifications,
+  implementAppChanges,
+  resyncNotificationsToSupabase,
 } from "../owner-api.js";
+import { fetchAppReleasesFromSupabase } from "../supabase-config.js";
 import { renderShell, escapeHtml, formatDate, showToast, confirmDialog } from "../layout.js";
 
 let allNotifications = [];
 let usersList = [];
+
+// Hard-lock visible Control Room sidebar immediately before async auth finishes
+renderShell("Notifications Center", sessionStorage.getItem("cb_owner_email") || "Verifying owner…", { skipBadges: true });
 
 function toDateTimeLocal(ts) {
   if (!ts) return "";
@@ -17,6 +23,54 @@ function toDateTimeLocal(ts) {
   if (Number.isNaN(d.getTime())) return "";
   const pad = (n) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function getSelectedParts() {
+  return Array.from(document.querySelectorAll("#ota-parts-grid input[type='checkbox']:checked")).map((c) => c.value);
+}
+
+function updateOtaBadge() {
+  const parts = getSelectedParts();
+  const summaryLines = document.getElementById("ota-summary").value.split("\n").map((s) => s.trim()).filter(Boolean);
+  const count = parts.length || summaryLines.length || 0;
+  document.getElementById("ota-change-badge").textContent = `${count} ${count === 1 ? "change" : "changes"} selected`;
+}
+
+async function loadReleaseHistory() {
+  const labelEl = document.getElementById("ota-latest-label");
+  const wrapEl = document.getElementById("ota-history-wrap");
+  try {
+    const releases = await fetchAppReleasesFromSupabase(8);
+    if (!releases.length) {
+      labelEl.textContent = "No live app updates pushed yet via Walkie-Talkie sync channel.";
+      wrapEl.innerHTML = "";
+      return;
+    }
+    const top = releases[0];
+    labelEl.textContent = `Latest live push: ${top.version_label} • ${top.changes_count} change(s) • ${new Date(Number(top.published_at_ms || Date.now())).toLocaleString("en-IN")}`;
+    wrapEl.innerHTML = `
+      <div style="font-size:11.5px;color:#8ec5c3;font-weight:700;margin-bottom:6px">Recent Pushed App Updates</div>
+      <div style="display:grid;gap:6px">
+        ${releases.slice(0, 5).map((r) => {
+          const mode = r.apk_url ? `APK In-Place (code ${r.apk_version_code || "?"})` : "Live OTA (No Install)";
+          const parts = Array.isArray(r.changed_parts) ? r.changed_parts.join(", ") : "";
+          return `
+            <div style="background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);border-radius:10px;padding:8px 10px;font-size:12px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap">
+              <div>
+                <strong style="color:#fff">${escapeHtml(r.version_label)}</strong>
+                <span style="color:#5eead4;font-weight:700;margin-left:6px">${Number(r.changes_count || 1)} change(s)</span>
+                <span style="color:#94a3b8;margin-left:6px">• ${escapeHtml(mode)}</span>
+                <div style="color:#cbd5e1;font-size:11.5px;margin-top:2px">${escapeHtml(r.change_summary || parts)}</div>
+              </div>
+              <div style="color:#8ec5c3;font-size:11px;white-space:nowrap">${new Date(Number(r.published_at_ms || Date.now())).toLocaleString("en-IN")}</div>
+            </div>
+          `;
+        }).join("")}
+      </div>
+    `;
+  } catch (e) {
+    labelEl.textContent = `Could not check releases: ${e.message}`;
+  }
 }
 
 function updateModeFields() {
@@ -61,7 +115,7 @@ function renderTable() {
     const matchFilter =
       filter === "ALL" ||
       (filter === "AUTO" ? n.mode === "AUTO" : n.status === filter);
-    const matchText = !q || [n.title, n.body, n.targetLabel, n.autoTrigger].some((v) =>
+    const matchText = !q || [n.title, n.body, n.targetLabel, n.autoTrigger, n.releaseVersion].some((v) =>
       String(v || "").toLowerCase().includes(q)
     );
     return matchFilter && matchText;
@@ -89,6 +143,7 @@ function renderTable() {
         <td style="max-width:260px">
           <strong>${escapeHtml(n.title)}</strong>
           ${n.priority === "high" ? `<span class="status-pill status-BLOCKED" style="margin-left:4px">HIGH</span>` : ""}
+          ${n.kind === "UPDATE" ? `<span class="status-pill status-APPROVED" style="margin-left:4px">UPDATE</span>` : ""}
           <div style="font-size:12px;color:#64748b;margin-top:2px;white-space:normal">${escapeHtml(n.body)}</div>
         </td>
         <td>${escapeHtml(n.targetLabel || "All Users")}</td>
@@ -113,7 +168,7 @@ function renderTable() {
       if (!n) return;
       try {
         await updateNotification(n.id, { ...n, mode: "INSTANT", status: "SENT", scheduledFor: null });
-        showToast("Notification marked SENT now!", "success");
+        showToast("Notification sent & mirrored to Live Channel!", "success");
         await loadData();
       } catch (e) { showToast(e.message, "error"); }
     };
@@ -160,7 +215,7 @@ function renderTable() {
       if (!n) return;
       const res = await confirmDialog({
         title: "Delete Notification?",
-        message: `Delete "${n.title}" permanently? This action is recorded in audit logs.`,
+        message: `Delete "${n.title}" permanently from Firestore and Supabase Live Channel?`,
         confirmLabel: "Delete",
         danger: true,
       });
@@ -200,6 +255,58 @@ async function loadData() {
 (async () => {
   const user = await requireOwnerSession();
   renderShell("Notifications Center", user.email);
+
+  // Suggest version label
+  document.getElementById("ota-version").value = `v2.8-live.${new Date().toISOString().slice(5, 10).replace("-", "")}`;
+  document.querySelectorAll("#ota-parts-grid input[type='checkbox']").forEach((c) => {
+    c.onchange = updateOtaBadge;
+  });
+  document.getElementById("ota-summary").oninput = updateOtaBadge;
+  updateOtaBadge();
+
+  document.getElementById("resync-supa-btn").onclick = async () => {
+    try {
+      const n = await resyncNotificationsToSupabase(allNotifications);
+      showToast(`Re-synced ${n} SENT notification(s) to Walkie-Talkie Live Channel!`, "success");
+    } catch (e) { showToast(e.message, "error"); }
+  };
+
+  document.getElementById("ota-form").onsubmit = async (e) => {
+    e.preventDefault();
+    const versionLabel = document.getElementById("ota-version").value.trim();
+    const changedParts = getSelectedParts();
+    const changeSummary = document.getElementById("ota-summary").value.trim();
+    const apkUrl = document.getElementById("ota-apk-url").value.trim();
+    const apkVersionCode = Number(document.getElementById("ota-apk-code").value || 0);
+    const mandatory = document.getElementById("ota-mandatory").checked;
+    if (!versionLabel) return showToast("Enter a release version label.", "error");
+    if (!changedParts.length && !changeSummary) {
+      return showToast("Select at least one updated part or describe what changed.", "error");
+    }
+    const btn = document.getElementById("ota-submit-btn");
+    btn.disabled = true;
+    btn.textContent = "Implementing…";
+    try {
+      const res = await implementAppChanges({
+        versionLabel,
+        changeSummary,
+        changedParts,
+        apkUrl,
+        apkVersionCode,
+        mandatory,
+      });
+      showToast(`Published ${versionLabel} (${res.changesCount} changes) live to all users!`, "success");
+      document.getElementById("ota-summary").value = "";
+      document.getElementById("ota-apk-url").value = "";
+      document.getElementById("ota-apk-code").value = "";
+      await Promise.all([loadReleaseHistory(), loadData()]);
+    } catch (err) {
+      showToast(err.message, "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "⚡ Implement Changes & Notify All Users";
+    }
+  };
 
   // Auto-dispatch any overdue scheduled notifications on open
   try {
@@ -263,11 +370,11 @@ async function loadData() {
     try {
       if (editId) {
         await updateNotification(editId, payload);
-        showToast("Notification updated.", "success");
+        showToast("Notification updated & synced.", "success");
       } else {
         await createNotification(payload);
         showToast(
-          mode === "INSTANT" ? "Notification sent!" : mode === "SCHEDULED" ? "Notification scheduled!" : "Auto notification rule saved!",
+          mode === "INSTANT" ? "Notification sent via Live Channel!" : mode === "SCHEDULED" ? "Notification scheduled!" : "Auto notification rule saved!",
           "success"
         );
       }
@@ -281,8 +388,7 @@ async function loadData() {
   };
 
   updateModeFields();
-  await loadData();
-  // Auto-check scheduled queue every 60s while portal is open
+  await Promise.all([loadData(), loadReleaseHistory()]);
   setInterval(async () => {
     try {
       const c = await dispatchDueScheduledNotifications();

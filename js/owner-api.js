@@ -25,6 +25,11 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { db, auth, writeAuditLog } from "./auth-guard.js";
 import { FIREBASE_CONFIG } from "./firebase-config.js";
+import {
+  mirrorOwnerNotificationToSupabase,
+  deleteOwnerNotificationFromSupabase,
+  publishAppReleaseToSupabase,
+} from "./supabase-config.js";
 
 function sortedPairId(uidA, uidB) {
   return [String(uidA), String(uidB)].sort().join("_");
@@ -130,7 +135,7 @@ export async function approveRegistration(targetUid) {
     );
     for (const tpl of autoSnap.docs) {
       const d = tpl.data();
-      await addDoc(collection(db, "notifications"), {
+      const autoRef = await addDoc(collection(db, "notifications"), {
         title: String(d.title || "Welcome to CodeBihin").slice(0, 120),
         body: String(d.body || "Your account has been approved.").slice(0, 1000),
         targetType: "USER",
@@ -146,6 +151,16 @@ export async function approveRegistration(targetUid) {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      await mirrorOwnerNotificationToSupabase({
+        id: autoRef.id,
+        title: String(d.title || "Welcome to CodeBihin").slice(0, 120),
+        body: String(d.body || "Your account has been approved.").slice(0, 1000),
+        targetType: "USER",
+        targetUid,
+        priority: d.priority || "normal",
+        kind: "ALERT",
+        sentAtMs: Date.now(),
+      }).catch(() => {});
     }
   } catch (e) {
     console.warn("Auto welcome notification skipped:", e.message);
@@ -721,6 +736,26 @@ export async function createNotification(payload) {
   };
 
   const ref = await addDoc(collection(db, "notifications"), record);
+  if (status === "SENT") {
+    try {
+      await mirrorOwnerNotificationToSupabase({
+        id: ref.id,
+        title: record.title,
+        body: record.body,
+        targetType: record.targetType,
+        targetUid: record.targetUid,
+        priority: record.priority,
+        kind: payload.kind || "ALERT",
+        releaseVersion: payload.releaseVersion || "",
+        changesCount: payload.changesCount || 0,
+        apkUrl: payload.apkUrl || "",
+        apkVersionCode: payload.apkVersionCode || 0,
+        sentAtMs: Date.now(),
+      });
+    } catch (e) {
+      console.warn("Supabase notification mirror skipped:", e.message);
+    }
+  }
   await writeAuditLog({
     action: status === "SENT" ? "OWNER_SENT_NOTIFICATION" : "OWNER_CREATED_NOTIFICATION",
     targetUid: ref.id,
@@ -751,6 +786,24 @@ export async function updateNotification(notificationId, payload) {
   }
 
   await updateDoc(doc(db, "notifications", notificationId), updates);
+  if (updates.status === "SENT") {
+    try {
+      await mirrorOwnerNotificationToSupabase({
+        id: notificationId,
+        title: updates.title,
+        body: updates.body,
+        targetType: updates.targetType,
+        targetUid: updates.targetUid,
+        priority: updates.priority,
+        kind: payload.kind || "ALERT",
+        sentAtMs: Date.now(),
+      });
+    } catch (e) {
+      console.warn("Supabase notification mirror skipped:", e.message);
+    }
+  } else {
+    await deleteOwnerNotificationFromSupabase(notificationId);
+  }
   await writeAuditLog({
     action: "OWNER_EDITED_NOTIFICATION",
     targetUid: notificationId,
@@ -761,6 +814,7 @@ export async function updateNotification(notificationId, payload) {
 
 export async function deleteNotification(notificationId, title = "") {
   await deleteDoc(doc(db, "notifications", notificationId));
+  await deleteOwnerNotificationFromSupabase(notificationId);
   await writeAuditLog({
     action: "OWNER_DELETED_NOTIFICATION",
     targetUid: notificationId,
@@ -781,6 +835,20 @@ export async function dispatchDueScheduledNotifications() {
         sentAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      try {
+        await mirrorOwnerNotificationToSupabase({
+          id: d.id,
+          title: data.title || "CodeBihin Alert",
+          body: data.body || "",
+          targetType: data.targetType || "ALL",
+          targetUid: data.targetUid || "",
+          priority: data.priority || "normal",
+          kind: "ALERT",
+          sentAtMs: now,
+        });
+      } catch (e) {
+        console.warn("Supabase scheduled mirror skipped:", e.message);
+      }
       await writeAuditLog({
         action: "OWNER_DISPATCHED_SCHEDULED_NOTIFICATION",
         targetUid: d.id,
@@ -790,6 +858,162 @@ export async function dispatchDueScheduledNotifications() {
     }
   }
   return dispatched;
+}
+
+export async function resyncNotificationsToSupabase(notifications = []) {
+  let synced = 0;
+  for (const n of notifications) {
+    if (n.status !== "SENT") continue;
+    const ms = n.sentAt?.toMillis?.() || n.updatedAt?.toMillis?.() || n.createdAt?.toMillis?.() || Date.now();
+    await mirrorOwnerNotificationToSupabase({
+      id: n.id,
+      title: n.title || "CodeBihin Alert",
+      body: n.body || "",
+      targetType: n.targetType || "ALL",
+      targetUid: n.targetUid || "",
+      priority: n.priority || "normal",
+      kind: n.kind || "ALERT",
+      releaseVersion: n.releaseVersion || "",
+      changesCount: n.changesCount || 0,
+      apkUrl: n.apkUrl || "",
+      apkVersionCode: n.apkVersionCode || 0,
+      sentAtMs: ms,
+    });
+    synced++;
+  }
+  return synced;
+}
+
+/**
+ * Publishes an OTA live update (and/or optional in-place APK upgrade pointer)
+ * via Supabase `app_releases` + `owner_notifications` + Firestore `notifications`
+ * so closed Android apps immediately receive a notification showing how many
+ * parts updated live over the internet without uninstalling or reinstalling.
+ */
+export async function implementAppChanges({
+  versionLabel,
+  changeSummary = "",
+  changedParts = [],
+  configSnapshot = null,
+  screensSnapshot = null,
+  apkUrl = "",
+  apkVersionCode = 0,
+  mandatory = false,
+}) {
+  const owner = auth.currentUser;
+  const now = Date.now();
+  const relId = `rel_${now}`;
+  const cleanVersion = String(versionLabel || `v2.8-live.${String(now).slice(-4)}`).trim().slice(0, 64);
+  const parts = Array.isArray(changedParts) ? changedParts.filter(Boolean).slice(0, 30) : [];
+  const summaryLines = String(changeSummary || "").split("\n").map((s) => s.trim()).filter(Boolean);
+  const changesCount = Math.max(1, parts.length || summaryLines.length || 1);
+  const safeApkUrl = String(apkUrl || "").trim();
+  if (safeApkUrl && !safeApkUrl.startsWith("https://")) {
+    throw new Error("APK download URL must start with https://");
+  }
+  const safeApkCode = safeApkUrl ? Math.max(0, Math.round(Number(apkVersionCode) || 0)) : 0;
+
+  // Fetch latest live CB-LUCS config & CB-DIB screens if caller didn't pass snapshots
+  let finalConfig = configSnapshot;
+  let finalScreens = screensSnapshot;
+  if (!finalConfig) {
+    try {
+      const cfgSnap = await getDoc(doc(db, "uiConfigs", "active"));
+      if (cfgSnap.exists()) {
+        const d = cfgSnap.data();
+        const { updatedAt, ...plain } = d;
+        finalConfig = { ...plain, publishedAtMs: now };
+      }
+    } catch {}
+  }
+  if (!finalScreens) {
+    try {
+      const scrSnap = await getDocs(collection(db, "ui_screens"));
+      finalScreens = scrSnap.docs
+        .map((d) => {
+          const { updatedAt, ...plain } = d.data();
+          return { ...plain, screenId: d.id };
+        })
+        .filter((s) => s.status === "PUBLISHED")
+        .slice(0, 30);
+    } catch { finalScreens = []; }
+  }
+
+  const releasePayload = await publishAppReleaseToSupabase({
+    id: relId,
+    versionLabel: cleanVersion,
+    releaseSeq: now,
+    changesCount,
+    changeSummary: String(changeSummary || (parts.length ? `Updated: ${parts.join(", ")}` : "Live app configuration updated.")).trim(),
+    changedParts: parts,
+    configSnapshot: finalConfig || {},
+    screensSnapshot: finalScreens || [],
+    apkUrl: safeApkUrl,
+    apkVersionCode: safeApkCode,
+    mandatory,
+    publishedAtMs: now,
+  });
+
+  const partsText = parts.length ? `\nParts updated (${changesCount}): ${parts.join(", ")}` : "";
+  const bodyCore = String(changeSummary || "New live improvements are ready in CodeBihin.").trim();
+  const modeNote = safeApkUrl
+    ? "\nTap inside the app to update in place (no uninstall — chats stay safe)."
+    : "\nUpdated live over the internet — no uninstall or reinstall needed!";
+  const fullBody = `${bodyCore}${partsText}${modeNote}`.slice(0, 1450);
+  const fullTitle = `CodeBihin Updated • ${cleanVersion} (${changesCount} ${changesCount === 1 ? "change" : "changes"})`.slice(0, 130);
+
+  // Mirror notification to both Firestore AND Supabase (Walkie-Talkie live channel)
+  let notifId = `upd_${now}`;
+  try {
+    const nRef = await addDoc(collection(db, "notifications"), {
+      title: fullTitle.slice(0, 120),
+      body: fullBody.slice(0, 1000),
+      targetType: "ALL",
+      targetUid: "",
+      targetLabel: "All Users",
+      mode: "INSTANT",
+      autoTrigger: "",
+      status: "SENT",
+      kind: "UPDATE",
+      releaseVersion: cleanVersion,
+      changesCount,
+      apkUrl: safeApkUrl,
+      apkVersionCode: safeApkCode,
+      scheduledFor: null,
+      sentAt: serverTimestamp(),
+      priority: "high",
+      createdByUid: owner.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    notifId = nRef.id;
+  } catch (e) {
+    console.warn("Firestore update notification write skipped:", e.message);
+  }
+
+  await mirrorOwnerNotificationToSupabase({
+    id: notifId,
+    title: fullTitle,
+    body: fullBody,
+    targetType: "ALL",
+    targetUid: "",
+    priority: "high",
+    kind: "UPDATE",
+    releaseVersion: cleanVersion,
+    changesCount,
+    apkUrl: safeApkUrl,
+    apkVersionCode: safeApkCode,
+    sentAtMs: now,
+  });
+
+  await writeAuditLog({
+    action: "OWNER_IMPLEMENTED_APP_UPDATE",
+    targetUid: relId,
+    reason: fullTitle,
+    metadata: { versionLabel: cleanVersion, changesCount, parts, hasApk: Boolean(safeApkUrl), apkVersionCode: safeApkCode },
+  });
+
+  return { release: releasePayload, notifId, title: fullTitle, body: fullBody, changesCount };
 }
 
 function normalizePhoneOptional(rawPhone) {

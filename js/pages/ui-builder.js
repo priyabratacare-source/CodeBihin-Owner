@@ -454,12 +454,29 @@ async function saveScreen(newStatus) {
   const idx = allScreens.findIndex((s) => s.screenId === activeScreen.screenId);
   if (idx >= 0) allScreens[idx] = structuredClone(payload); else allScreens.push(structuredClone(payload));
   await syncNavAndConfig();
+  if (newStatus === "PUBLISHED" || newStatus === "DISABLED") {
+    try {
+      const { implementAppChanges } = await import("../owner-api.js");
+      const pubPlain = allScreens
+        .filter((s) => s.status === "PUBLISHED")
+        .map(({ updatedAt, ...rest }) => rest);
+      await implementAppChanges({
+        versionLabel: `dib-v${currentVersion}`,
+        changeSummary: $("rol-note").value.trim() || `${newStatus === "PUBLISHED" ? "Published" : "Disabled"} dynamic screen: ${activeScreen.name}`,
+        changedParts: ["Dynamic Screens (CB-DIB)", activeScreen.name],
+        screensSnapshot: pubPlain,
+      });
+    } catch (e) {
+      console.warn("CB-DIB live broadcast skipped:", e.message);
+    }
+  }
+
   $("dib-ver-label").textContent = `v${currentVersion}`;
   syncFormFromActive();
   renderScreensList();
   renderPreview();
   loadVersionsAndAudit();
-  showToast(`Screen "${activeScreen.name}" saved as ${newStatus}!`, "success");
+  showToast(`Screen "${activeScreen.name}" saved as ${newStatus} & pushed live!`, "success");
 }
 
 async function loadVersionsAndAudit() {

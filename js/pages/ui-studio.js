@@ -222,6 +222,8 @@ async function loadVersions() {
 
   $("btn-publish").onclick = async () => {
     try {
+      const prevSnap = await getDoc(doc(db, "uiConfigs", "active")).catch(() => null);
+      const prevData = prevSnap?.exists() ? prevSnap.data() : {};
       const nextVer = currentVersion + 1;
       currentVersion = nextVer;
       const cfg = readConfig("PUBLISHED");
@@ -237,9 +239,28 @@ async function loadVersions() {
         appNotice: cfg.bannerEnabled ? cfg.appNotice : "",
         updatedAt: serverTimestamp(),
       }, { merge: true });
-      await writeAuditLog({ action: "CB_LUCS_PUBLISH", metadata: { version: nextVer, rollout: cfg.rolloutPercent, primary: cfg.primaryColorHex } });
+
+      const changedParts = [];
+      if (prevData.primaryColorHex !== cfg.primaryColorHex || prevData.secondaryColorHex !== cfg.secondaryColorHex) changedParts.push("Theme & Colors");
+      if (prevData.homeLayout !== cfg.homeLayout || prevData.cardRadiusDp !== cfg.cardRadiusDp || prevData.fontScale !== cfg.fontScale) changedParts.push("Home Layout & Sizing");
+      if (prevData.appNotice !== cfg.appNotice || prevData.bannerEnabled !== cfg.bannerEnabled) changedParts.push("Banner / Notice");
+      if (prevData.maintenanceMode !== cfg.maintenanceMode) changedParts.push("Maintenance Mode");
+      if (["navShowChats","navShowGroups","navShowContacts","navShowAlerts","navShowSettings"].some((k) => prevData[k] !== cfg[k])) changedParts.push("Navigation Tabs");
+      if (["featureCalling","featureLiveLocation","featureMediaSharing","featureGroups","featureBackup","featureContacts"].some((k) => prevData[k] !== cfg[k])) changedParts.push("Feature Flags");
+      if (!changedParts.length) changedParts.push("Live UI Config");
+
+      const { updatedAt, ...plainCfg } = cfg;
+      const { implementAppChanges } = await import("../owner-api.js");
+      await implementAppChanges({
+        versionLabel: `ui-v${nextVer}`,
+        changeSummary: cfg.note || `Published live UI configuration v${nextVer} (${changedParts.join(", ")}).`,
+        changedParts,
+        configSnapshot: plainCfg,
+      }).catch((e) => console.warn("Live OTA notification skipped:", e.message));
+
+      await writeAuditLog({ action: "CB_LUCS_PUBLISH", metadata: { version: nextVer, rollout: cfg.rolloutPercent, primary: cfg.primaryColorHex, changedParts } });
       await loadVersions();
-      showToast(`Published v${nextVer} LIVE to Android & Web!`, "success");
+      showToast(`Implemented v${nextVer} (${changedParts.length} change(s)) LIVE & notified all users!`, "success");
     } catch (e) { showToast(e.message, "error"); }
   };
 })().catch((e) => showToast(e.message, "error"));

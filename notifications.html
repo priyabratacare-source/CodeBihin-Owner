@@ -6,6 +6,43 @@
   <title>Notifications Center — CodeBihin Control Room</title>
   <link rel="icon" href="assets/logo.svg" />
   <link rel="stylesheet" href="css/styles.css" />
+  <style>
+    .ota-panel {
+      background: linear-gradient(135deg, #062124 0%, #0b4447 100%);
+      color: #e6f6f6;
+      border: 1px solid rgba(25, 181, 175, 0.35);
+      border-radius: 16px;
+      padding: 18px;
+      margin-bottom: 18px;
+    }
+    .ota-panel h2 { margin: 0; color: #fff; font-size: 17px; }
+    .ota-panel label { color: #99f6e4; font-size: 12px; font-weight: 700; }
+    .ota-panel .input, .ota-panel textarea {
+      background: rgba(255, 255, 255, 0.08);
+      color: #fff;
+      border-color: rgba(255, 255, 255, 0.22);
+    }
+    .ota-panel .input::placeholder, .ota-panel textarea::placeholder { color: rgba(230, 246, 246, 0.55); }
+    .parts-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+      gap: 8px;
+      margin-top: 6px;
+    }
+    .part-chip {
+      display: flex; align-items: center; gap: 7px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(153, 246, 228, 0.25);
+      border-radius: 10px; padding: 7px 10px;
+      font-size: 12px; cursor: pointer; color: #e6f6f6;
+    }
+    .part-chip input { accent-color: #19b5af; }
+    .ota-count-pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      background: #19b5af; color: #052023; font-weight: 800;
+      font-size: 12px; padding: 4px 10px; border-radius: 999px;
+    }
+  </style>
 </head>
 <body>
   <div class="app-shell">
@@ -15,10 +52,81 @@
       <main class="content">
         <div class="kpi-grid" id="notif-kpis"></div>
 
+        <!-- Implement Changes to App (Walkie-Talkie Live Sync Channel) -->
+        <section class="ota-panel">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px;margin-bottom:12px">
+            <div>
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                <h2>⚡ Implement Changes to App &amp; Notify All Users</h2>
+                <span class="ota-count-pill" id="ota-change-badge">2 changes selected</span>
+              </div>
+              <div style="font-size:12px;color:#8ec5c3;margin-top:4px" id="ota-latest-label">
+                Checking latest pushed release…
+              </div>
+            </div>
+            <button type="button" id="resync-supa-btn" class="btn btn-sm" style="background:rgba(255,255,255,0.14);color:#fff;border-color:rgba(255,255,255,0.28)">↻ Re-sync All Sent to Live Channel</button>
+          </div>
+
+          <form id="ota-form">
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px">
+              <div class="form-field">
+                <label for="ota-version">Release Version / Label *</label>
+                <input id="ota-version" class="input" maxlength="64" placeholder="e.g. v2.8.0" required />
+              </div>
+              <div class="form-field">
+                <label for="ota-apk-url">Optional APK URL (only if Kotlin code changed)</label>
+                <input id="ota-apk-url" class="input" type="url" maxlength="1000" placeholder="https://github.com/.../CodeBihin.apk" />
+              </div>
+              <div class="form-field">
+                <label for="ota-apk-code">APK Version Code (e.g. 11)</label>
+                <input id="ota-apk-code" class="input" type="number" min="0" placeholder="0 (leave 0 for pure OTA)" />
+              </div>
+            </div>
+
+            <div class="form-field" style="margin-top:8px">
+              <label>Which parts were updated? (Counts exact changes sent to users)</label>
+              <div class="parts-grid" id="ota-parts-grid">
+                <label class="part-chip"><input type="checkbox" value="Theme & Colors" checked /> Theme &amp; Colors</label>
+                <label class="part-chip"><input type="checkbox" value="Feature Flags" checked /> Feature Flags</label>
+                <label class="part-chip"><input type="checkbox" value="Navigation & Tabs" /> Navigation &amp; Tabs</label>
+                <label class="part-chip"><input type="checkbox" value="Home Layout & Banners" /> Home Layout &amp; Banners</label>
+                <label class="part-chip"><input type="checkbox" value="Dynamic Screens (CB-DIB)" /> Dynamic Screens (CB-DIB)</label>
+                <label class="part-chip"><input type="checkbox" value="Notifications Engine" /> Notifications Engine</label>
+                <label class="part-chip"><input type="checkbox" value="Walkie-Talkie Live" /> Walkie-Talkie Live</label>
+                <label class="part-chip"><input type="checkbox" value="Calling & Media" /> Calling &amp; Media</label>
+                <label class="part-chip"><input type="checkbox" value="Security & Permissions" /> Security &amp; Permissions</label>
+                <label class="part-chip"><input type="checkbox" value="Performance & Fixes" /> Performance &amp; Fixes</label>
+              </div>
+            </div>
+
+            <div class="form-field" style="margin-top:8px">
+              <label for="ota-summary">What Changed? (Shown in user notification bar &amp; app)</label>
+              <textarea id="ota-summary" class="input" rows="2" maxlength="1000" placeholder="e.g. Faster closed-app notifications, updated Control Room theme, new live banner."></textarea>
+            </div>
+
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-top:10px">
+              <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:600;color:#fde68a">
+                <input type="checkbox" id="ota-mandatory" /> Mark update as important / mandatory
+              </label>
+              <button type="submit" id="ota-submit-btn" class="btn btn-primary" style="background:#19b5af;color:#052023;border:none;font-weight:800">
+                ⚡ Implement Changes &amp; Notify All Users
+              </button>
+            </div>
+          </form>
+
+          <div style="font-size:11.5px;color:#cbd5e1;background:rgba(0,0,0,0.22);border-radius:10px;padding:9px 11px;margin-top:12px;line-height:1.45">
+            <strong>How updates work:</strong> Uses the <em>exact same Supabase live background channel as Walkie-Talkie</em> so closed Android apps receive alerts within seconds.
+            <strong>UI / Theme / Flags / Navigation / CB-DIB screens</strong> apply live over the internet with <strong>zero uninstall or reinstall</strong>.
+            For brand-new compiled Kotlin/Compose code changes made in Antigravity AI, Android OS does not allow silent remote code replacement — add the HTTPS APK URL above to trigger an <strong>in-place update (no uninstall, keeps all chats &amp; login)</strong>.
+          </div>
+
+          <div id="ota-history-wrap" style="margin-top:12px"></div>
+        </section>
+
         <div class="grid-split">
           <section class="card">
             <div class="card-header">
-              <h2>Sent, Scheduled & Auto Notifications</h2>
+              <h2>Sent, Scheduled &amp; Auto Notifications</h2>
               <div class="btn-group">
                 <button id="dispatch-due-btn" class="btn btn-sm">Dispatch Due Now</button>
               </div>
@@ -37,7 +145,7 @@
               <table>
                 <thead>
                   <tr>
-                    <th>Title & Message</th>
+                    <th>Title &amp; Message</th>
                     <th>Target</th>
                     <th>Mode</th>
                     <th>Status</th>
@@ -80,12 +188,12 @@
                 <label for="notif-mode">Delivery Mode</label>
                 <select id="notif-mode">
                   <option value="INSTANT">Send Immediately (Instant)</option>
-                  <option value="SCHEDULED">Schedule Date & Time</option>
+                  <option value="SCHEDULED">Schedule Date &amp; Time</option>
                   <option value="AUTO">Automated Rule / Template</option>
                 </select>
               </div>
               <div class="form-field" id="schedule-wrap" style="display:none">
-                <label for="notif-schedule">Scheduled Date & Time</label>
+                <label for="notif-schedule">Scheduled Date &amp; Time</label>
                 <input id="notif-schedule" type="datetime-local" class="input" />
               </div>
               <div class="form-field" id="auto-wrap" style="display:none">
@@ -116,8 +224,8 @@
               </div>
               <button id="submit-notif-btn" type="submit" class="btn btn-primary" style="width:100%">Send Notification</button>
             </form>
-            <p style="font-size:11.5px;color:#64748b;margin-top:14px;line-height:1.45">
-              <strong>100% Free Spark Mode:</strong> Notifications are stored directly in Firestore (no paid Cloud Functions or FCM server bill). When the Android app is updated in the next phase, it listens in real time to display both in-app notifications and Android status bar alerts. Due scheduled notifications auto-dispatch whenever this portal is open (or click <em>Dispatch Due Now</em>).
+            <p style="font-size:11.5px;color:#0f766e;background:#f0fdfa;border:1px solid #99f6e4;border-radius:10px;padding:9px;margin-top:14px;line-height:1.45">
+              <strong>Live Closed-App Delivery Active:</strong> Every SENT notification is now mirrored to Supabase using the <em>same reliable HTTPS polling channel as Walkie-Talkie</em>, so Android delivers it to the notification bar even after the app is closed!
             </p>
           </aside>
         </div>
