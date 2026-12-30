@@ -25,6 +25,7 @@ const NAV_ITEMS = [
   { href: "locations.html", label: "Location Tracking", id: "nav-locations", icon: ICONS.dashboard },
   { group: "Messaging & Comms" },
   { href: "chat.html", label: "Web Messaging", id: "nav-web-chat", icon: ICONS.chats },
+  { href: "walkie.html", label: "Walkie-Talkie Control", id: "nav-walkie", icon: ICONS.notifications },
   { href: "notifications.html", label: "Notifications Center", id: "nav-notifications", icon: ICONS.notifications, badgeKey: "scheduledNotifications" },
   { href: "chats.html", label: "Chat Management", id: "nav-chats", icon: ICONS.chats },
   { href: "support.html", label: "Support Inbox", id: "nav-support", icon: ICONS.support, badgeKey: "openSupportTickets" },

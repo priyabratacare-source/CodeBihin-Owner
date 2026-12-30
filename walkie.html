@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Walkie-Talkie Control Room — CodeBihin Owner</title>
+  <link rel="icon" href="assets/logo.svg" />
+  <link rel="stylesheet" href="css/styles.css" />
+  <style>
+    .wk-grid { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 18px; align-items: start; }
+    .ptt-btn {
+      width: 150px; height: 150px; border-radius: 999px; border: none; cursor: pointer;
+      background: radial-gradient(circle at 35% 30%, #19b5af, #0b4447);
+      color: #fff; font-weight: 800; font-size: 14px; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 6px; margin: 12px auto;
+      box-shadow: 0 16px 36px rgba(11,68,71,0.28); transition: transform 0.12s, background 0.15s;
+    }
+    .ptt-btn:active, .ptt-btn.live {
+      transform: scale(0.95);
+      background: radial-gradient(circle at 35% 30%, #ef4444, #991b1b);
+      box-shadow: 0 0 0 10px rgba(239,68,68,0.18), 0 16px 36px rgba(153,27,27,0.35);
+    }
+    .live-banner {
+      display: none; align-items: center; gap: 10px; padding: 12px 16px; border-radius: 12px;
+      background: #dc2626; color: #fff; font-weight: 800; margin-bottom: 14px;
+    }
+    .live-banner.show { display: flex; }
+    .clip-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 12px 0; border-bottom: 1px solid var(--border-soft); flex-wrap: wrap;
+    }
+    .tab-pills { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+    .tab-pill { border: 1px solid var(--border); background: #fff; border-radius: 999px; padding: 6px 12px; font-size: 12px; font-weight: 700; cursor: pointer; color: var(--text-secondary); }
+    .tab-pill.active { background: #0b4447; border-color: #0b4447; color: #fff; }
+    @media (max-width: 960px) { .wk-grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar"></aside>
+    <div class="main-area">
+      <header class="topbar" id="topbar"></header>
+      <main class="content">
+        <div id="live-speaker-banner" class="live-banner">
+          <span>🔴</span>
+          <span id="live-speaker-text">Someone is speaking…</span>
+        </div>
+
+        <div class="card" style="margin-bottom:16px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
+          <div>
+            <h2 style="margin:0;font-size:17px">Walkie-Talkie Live Push-to-Talk Control Room</h2>
+            <div style="font-size:12px;color:var(--text-secondary)">
+              Monitor every user voice transmission in real time, see who is speaking, ping users, and push-to-talk back live.
+            </div>
+          </div>
+          <div class="btn-group">
+            <button id="btn-unlock-audio" class="btn btn-primary btn-sm">🔊 Enable Auto-Play Audio</button>
+            <button id="btn-refresh-wk" class="btn btn-sm">🔄 Refresh</button>
+          </div>
+        </div>
+
+        <div class="wk-grid">
+          <!-- Owner PTT Transmitter -->
+          <div class="card" style="text-align:center">
+            <h3 style="margin:0 0 10px;font-size:15px">Owner Push-to-Talk</h3>
+            <div class="form-field" style="text-align:left">
+              <label>Who should hear you?</label>
+              <select id="wk-target-type" class="input">
+                <option value="ALL">All Users (Broadcast)</option>
+                <option value="ROOM">Control Room Channel</option>
+                <option value="USER">Specific User…</option>
+              </select>
+            </div>
+            <div class="form-field" id="wk-user-wrap" style="display:none;text-align:left">
+              <label>Select User</label>
+              <select id="wk-target-user" class="input"></select>
+            </div>
+            <button id="btn-ptt" class="ptt-btn" type="button">
+              <span style="font-size:32px" id="ptt-icon">🎙️</span>
+              <span id="ptt-label">TAP TO SPEAK</span>
+              <span id="ptt-timer" style="font-size:11px;opacity:0.85"></span>
+            </button>
+            <div id="ptt-status" style="font-size:12px;color:var(--text-secondary);min-height:18px;margin-bottom:10px">Ready</div>
+            <button id="btn-ping-user" class="btn btn-sm" style="width:100%">🔔 Send "Connect" Notification Alert</button>
+            <div style="font-size:11px;color:#92400e;background:#fffbeb;border-radius:10px;padding:8px;margin-top:12px;text-align:left">
+              <strong>Security Notice:</strong> Authorized Owner monitoring is active for all Walkie-Talkie channels (not end-to-end encrypted; audio transmitted over HTTPS).
+            </div>
+          </div>
+
+          <!-- Live Feed & Active Users -->
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px">
+              <h3 style="margin:0;font-size:15px">All Voice Transmissions (<span id="wk-count">0</span>)</h3>
+              <label style="font-size:12px;display:flex;align-items:center;gap:6px;cursor:pointer">
+                <input type="checkbox" id="wk-autoplay" checked /> Auto-play incoming
+              </label>
+            </div>
+            <div class="tab-pills">
+              <button class="tab-pill active" data-f="ALL">All (Owner Monitor)</button>
+              <button class="tab-pill" data-f="OWNER">To Owner</button>
+              <button class="tab-pill" data-f="ROOM">Control Room</button>
+              <button class="tab-pill" data-f="DIRECT">Direct User↔User</button>
+            </div>
+            <div id="wk-clips-list" style="font-size:13px;color:var(--text-secondary)">Loading transmissions…</div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+  <script type="module" src="js/pages/walkie.js"></script>
+</body>
+</html>
