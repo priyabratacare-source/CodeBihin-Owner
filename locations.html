@@ -54,8 +54,16 @@
               <option value="30000" selected>Every 30s</option>
             </select>
           </div>
+          <div class="form-field" style="margin:0">
+            <label>Filter</label>
+            <select id="loc-status-filter" class="input">
+              <option value="ALL">All Devices</option>
+              <option value="ONLINE">Online Only</option>
+              <option value="LOCATED">With GPS Location</option>
+            </select>
+          </div>
           <div id="owner-loc-pill" style="font-size:12px;color:var(--text-secondary);padding:8px 10px;background:#f8fafc;border-radius:10px;border:1px solid var(--border)">
-            Owner Location: <strong>Not set</strong>
+            Owner Location: <strong>Not set</strong> • <span id="loc-load-ms">Ready</span>
           </div>
         </div>
 
