@@ -116,7 +116,7 @@ onSnapshot(doc(db, "systemSettings", "global"), (snap) => {
   } else {
     $("app-notice").classList.add("hidden");
   }
-});
+}, () => {});
 
 // 2. Login Form
 $("login-form").addEventListener("submit", async (e) => {
