@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Live Users Map — CodeBihin Owner</title>
+  <title>Location Tracking &amp; Nearby Devices — CodeBihin Owner</title>
   <link rel="icon" href="assets/logo.svg" />
   <link rel="stylesheet" href="css/styles.css" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
@@ -15,18 +15,58 @@
     <div class="main-area">
       <header class="topbar" id="topbar"></header>
       <main class="content">
-        <div class="card" style="margin-bottom:16px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+        <div class="card" style="margin-bottom:16px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
           <div>
-            <h2 style="margin:0;font-size:17px">CodeBihin Internal Location System — Live Users Map</h2>
-            <div style="font-size:12px;color:var(--text-secondary)">Tracks users when Internal Location System is enabled in System Settings.</div>
+            <h2 style="margin:0;font-size:17px">CodeBihin Internal Location Tracking &amp; Tools</h2>
+            <div style="font-size:12px;color:var(--text-secondary)">
+              Track user &amp; device locations, measure distance from your Owner location, and filter nearby devices.
+            </div>
           </div>
-          <button id="btn-refresh-map" class="btn btn-primary btn-sm">Refresh Map</button>
+          <div class="btn-group">
+            <button id="btn-my-loc" class="btn btn-primary btn-sm">📍 Use My Owner Location</button>
+            <button id="btn-refresh-map" class="btn btn-sm">🔄 Refresh</button>
+            <button id="btn-export-csv" class="btn btn-sm">⬇ Export CSV</button>
+            <a href="settings.html" class="btn btn-sm">⚙ Tracking Settings</a>
+          </div>
         </div>
+
+        <div class="card" style="margin-bottom:16px;display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;align-items:end">
+          <div class="form-field" style="margin:0">
+            <label>Search Name / Device Info</label>
+            <input id="loc-search" class="input" placeholder="Name, UID, device..." />
+          </div>
+          <div class="form-field" style="margin:0">
+            <label>Nearby Radius (from Owner)</label>
+            <select id="loc-radius" class="input">
+              <option value="0">All Distances</option>
+              <option value="1">Within 1 km</option>
+              <option value="5">Within 5 km</option>
+              <option value="10">Within 10 km</option>
+              <option value="50">Within 50 km</option>
+              <option value="200">Within 200 km</option>
+            </select>
+          </div>
+          <div class="form-field" style="margin:0">
+            <label>Auto-Refresh</label>
+            <select id="loc-auto" class="input">
+              <option value="0">Off</option>
+              <option value="15000">Every 15s</option>
+              <option value="30000" selected>Every 30s</option>
+            </select>
+          </div>
+          <div id="owner-loc-pill" style="font-size:12px;color:var(--text-secondary);padding:8px 10px;background:#f8fafc;border-radius:10px;border:1px solid var(--border)">
+            Owner Location: <strong>Not set</strong>
+          </div>
+        </div>
+
         <div class="card" style="padding:0;overflow:hidden;margin-bottom:16px">
           <div id="map" style="height:440px;width:100%"></div>
         </div>
+
         <div class="card">
-          <h3 style="margin:0 0 10px;font-size:15px">Tracked Users</h3>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+            <h3 style="margin:0;font-size:15px">Tracked Users &amp; Nearby Devices (<span id="loc-count">0</span>)</h3>
+          </div>
           <div id="loc-list" style="font-size:13px;color:var(--text-secondary)">Loading…</div>
         </div>
       </main>
