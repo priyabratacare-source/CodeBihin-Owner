@@ -25,7 +25,7 @@ import {
   arrayUnion,
   arrayRemove,
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
-import { FIREBASE_CONFIG } from "../firebase-config.js";
+import { FIREBASE_CONFIG, AUTHORIZED_OWNER_EMAIL } from "../firebase-config.js";
 import { uploadToSupabase, upsertLiveLocation } from "../supabase-config.js";
 
 const app = initializeApp(FIREBASE_CONFIG);
@@ -34,7 +34,8 @@ const db = getFirestore(app);
 
 let currentUser = null;
 let myProfile = null;
-let settings = { maintenanceMode: false, callingEnabled: true, liveLocationEnabled: true, mediaSharingEnabled: true, appNotice: "" };
+let isVerifiedOwner = false;
+let settings = { maintenanceMode: false, callingEnabled: true, liveLocationEnabled: true, mediaSharingEnabled: true, messagingEnabled: true, appNotice: "" };
 let activeTab = "chats"; // "chats" | "status" | "groups" | "calls"
 let conversations = [];
 let groups = [];
@@ -49,6 +50,7 @@ let unsubStatuses = null;
 let unsubCallsIn = null;
 let unsubCallsOut = null;
 let seenMsgIds = new Set();
+let permErrors = new Map();
 
 // WebRTC Calling state
 const RTC_CFG = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }, { urls: "stun:stun1.l.google.com:19302" }] };
@@ -75,12 +77,90 @@ const pairId = (a, b) => [a, b].sort().join("_");
 const fmtTime = (ms) => (ms ? new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "");
 const fmtDateShort = (ms) => (ms ? new Date(ms).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
 
-// Dark mode toggle (persisted)
+const safeBg = (raw) => {
+  const s = String(raw || "").trim();
+  if (/^#[0-9a-fA-F]{3,8}$/.test(s)) return s;
+  if (/^linear-gradient\([a-zA-Z0-9#%,.\s-]+\)$/.test(s)) return s;
+  return "#0b4447";
+};
+
+let toastTimer = null;
+function toast(msg, type = "info") {
+  const el = $("cb-toast");
+  if (!el) return;
+  el.textContent = String(msg || "");
+  el.className = `cb-toast show ${type}`;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.className = "cb-toast"; }, 3800);
+}
+
+function humanPermError(area, err) {
+  const code = err?.code || "";
+  const msg = String(err?.message || err || "Unknown error");
+  if (code === "permission-denied" || msg.toLowerCase().includes("insufficient permissions")) {
+    return `${area}: Permission denied. Ensure your account is APPROVED (not pending/suspended/blocked) and click 'Refresh Access'.`;
+  }
+  return `${area}: ${msg}`;
+}
+
+function recordPermError(key, area, err) {
+  if (!err) { permErrors.delete(key); }
+  else { permErrors.set(key, humanPermError(area, err)); }
+  paintPermStatus();
+}
+
+function paintPermStatus() {
+  const pill = $("perm-pill");
+  const bar = $("perm-diag-bar");
+  const textEl = $("perm-diag-text");
+  const railStat = $("rail-user-stat");
+
+  if (!currentUser) {
+    if (pill) { pill.textContent = "● Signed out"; pill.className = "perm-pill"; }
+    return;
+  }
+  const acct = String(myProfile?.accountStatus || "UNKNOWN");
+  if (permErrors.size > 0) {
+    const first = [...permErrors.values()][0];
+    if (pill) { pill.textContent = `⚠ ${permErrors.size} issue`; pill.className = "perm-pill warn"; }
+    if (bar && textEl) { textEl.textContent = first; bar.classList.remove("hidden"); }
+    if (railStat) railStat.textContent = `⚠ ${acct} • Check access`;
+  } else {
+    if (pill) { pill.textContent = isVerifiedOwner ? "● Owner Ready" : "● Approved"; pill.className = "perm-pill ok"; }
+    if (bar) bar.classList.add("hidden");
+    if (railStat) railStat.textContent = isVerifiedOwner ? "● Owner • Verified" : `● ${acct}`;
+  }
+}
+
+// Smooth Slidebar & Dark Mode Preferences
 if (localStorage.getItem("cb_web_dark") === "1") document.body.classList.add("dark");
+if (localStorage.getItem("cb_chat_rail_expanded") === "1") document.body.classList.add("rail-expanded");
+
 $("btn-theme").onclick = () => {
   document.body.classList.toggle("dark");
   localStorage.setItem("cb_web_dark", document.body.classList.contains("dark") ? "1" : "0");
 };
+
+function closeMobileDrawer() {
+  document.body.classList.remove("drawer-open");
+  $("drawer-backdrop")?.classList.remove("show");
+}
+
+$("btn-rail-toggle").onclick = () => {
+  if (window.innerWidth <= 860) {
+    closeMobileDrawer();
+    return;
+  }
+  document.body.classList.toggle("rail-expanded");
+  localStorage.setItem("cb_chat_rail_expanded", document.body.classList.contains("rail-expanded") ? "1" : "0");
+};
+if ($("btn-mobile-drawer")) {
+  $("btn-mobile-drawer").onclick = () => {
+    document.body.classList.add("drawer-open");
+    $("drawer-backdrop")?.classList.add("show");
+  };
+}
+if ($("drawer-backdrop")) $("drawer-backdrop").onclick = closeMobileDrawer;
 
 // Emoji picker
 const EMOJIS = ["😀", "😂", "❤️", "👍", "🙏", "🎉", "🔥", "😍", "😎", "👏", "🤝", "💯", "😢", "😮", "✅", "📍"];
@@ -122,41 +202,177 @@ onSnapshot(doc(db, "systemSettings", "global"), (snap) => {
 $("login-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   $("login-err").classList.add("hidden");
+  const btn = $("login-submit-btn");
+  btn.disabled = true;
+  btn.textContent = "Signing in…";
   try {
     await signInWithEmailAndPassword(auth, $("login-email").value.trim(), $("login-password").value);
   } catch (err) {
     $("login-err").textContent = err.message || "Sign-in failed.";
     $("login-err").classList.remove("hidden");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Sign In";
   }
 });
 
 $("btn-signout").onclick = () => signOut(auth);
 $("btn-notif-perm").onclick = async () => {
-  if (!("Notification" in window)) return alert("Browser notifications not supported.");
+  if (!("Notification" in window)) return toast("Browser notifications not supported.", "error");
   const perm = await Notification.requestPermission();
-  alert(`Notifications: ${perm}`);
+  toast(`Desktop notifications: ${perm}`, perm === "granted" ? "success" : "info");
 };
+
+/**
+ * Resolves the root cause of "Missing or insufficient permissions" in Web Messaging:
+ * - Owner accounts often exist in `admins/{uid}` with `{ owner: true }` claim WITHOUT
+ *   having an APPROVED `users/{uid}` document — causing `isApprovedUser()` rules to deny
+ *   every DM, group, status, call, and publicProfiles read/write!
+ * - Automatically self-initializes & approves the Owner's own `users/{uid}` +
+ *   `publicProfiles/{uid}` strictly within existing Firestore Security Rules.
+ */
+async function ensureChatAccess(user) {
+  let tokenResult = null;
+  try {
+    tokenResult = await user.getIdTokenResult(true);
+  } catch {}
+  const email = String(user.email || "").toLowerCase();
+  isVerifiedOwner = tokenResult?.claims?.owner === true && email === AUTHORIZED_OWNER_EMAIL && user.emailVerified === true;
+
+  let uSnap = null;
+  try {
+    uSnap = await getDoc(doc(db, "users", user.uid));
+  } catch (err) {
+    recordPermError("users", "Load Profile", err);
+    return { ok: false, reason: humanPermError("Load Profile", err) };
+  }
+
+  // Auto-heal Owner profile so Owner can use Web Messaging without permission errors
+  if (isVerifiedOwner) {
+    const baseName = String(uSnap?.data()?.displayName || user.displayName || "CodeBihin Owner").trim().slice(0, 80) || "CodeBihin Owner";
+    if (!uSnap.exists()) {
+      let expectedStatus = "PENDING_APPROVAL";
+      let regEnabled = true;
+      try {
+        const sSnap = await getDoc(doc(db, "systemSettings", "global"));
+        if (sSnap.exists()) {
+          regEnabled = sSnap.data().registrationEnabled !== false;
+          expectedStatus = sSnap.data().requireApproval === false ? "APPROVED" : "PENDING_APPROVAL";
+        }
+      } catch {}
+      if (!regEnabled) {
+        return { ok: false, reason: "Owner profile is missing in users/. Temporarily turn Registration Availability ON in System Settings, reload chat, then turn it back OFF." };
+      }
+      await setDoc(doc(db, "users", user.uid), {
+        uid: user.uid,
+        displayName: baseName,
+        email,
+        emailVerified: true,
+        phoneVerified: false,
+        accountStatus: expectedStatus,
+        online: true,
+        lastSeenMs: Date.now(),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await updateDoc(doc(db, "users", user.uid), {
+        accountStatus: "APPROVED",
+        approvedByUid: user.uid,
+        approvedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await setDoc(doc(db, "publicProfiles", user.uid), {
+        uid: user.uid, displayName: baseName, accountStatus: "APPROVED",
+        createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+      }, { merge: true });
+      uSnap = await getDoc(doc(db, "users", user.uid));
+      toast("Owner chat profile initialized & approved!", "success");
+    } else if (uSnap.data()?.accountStatus !== "APPROVED") {
+      await updateDoc(doc(db, "users", user.uid), {
+        accountStatus: "APPROVED",
+        approvedByUid: user.uid,
+        approvedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await setDoc(doc(db, "publicProfiles", user.uid), {
+        uid: user.uid, displayName: baseName, accountStatus: "APPROVED",
+        updatedAt: serverTimestamp(),
+      }, { merge: true });
+      uSnap = await getDoc(doc(db, "users", user.uid));
+      toast("Owner chat profile auto-approved!", "success");
+    }
+    recordPermError("users", "", null);
+    return { ok: true, profile: uSnap.data() };
+  }
+
+  // Regular user strict check
+  if (!uSnap.exists()) {
+    return { ok: false, reason: "Account profile not found. Complete registration in the CodeBihin Android app or ask the Owner to add your profile." };
+  }
+  const data = uSnap.data();
+  if (data.accountStatus !== "APPROVED") {
+    return { ok: false, reason: `Account status is ${data.accountStatus || "PENDING_APPROVAL"}. Only APPROVED accounts can use Web Messaging.` };
+  }
+  recordPermError("users", "", null);
+  return { ok: true, profile: data };
+}
+
+async function refreshAccessAndReconnect() {
+  if (!currentUser) return;
+  permErrors.clear();
+  paintPermStatus();
+  try {
+    const res = await ensureChatAccess(currentUser);
+    if (!res.ok) {
+      recordPermError("access", "Access", new Error(res.reason));
+      toast(res.reason, "error");
+      return;
+    }
+    myProfile = res.profile;
+    $("rail-user-name").textContent = myProfile?.displayName || currentUser.email || "User";
+    startListeners();
+    if (activeChat) openChat(activeChat);
+    toast("Permissions refreshed & reconnected!", "success");
+  } catch (err) {
+    recordPermError("refresh", "Refresh Access", err);
+    toast(humanPermError("Refresh Access", err), "error");
+  }
+}
+
+$("perm-pill").onclick = refreshAccessAndReconnect;
+$("btn-perm-fix").onclick = refreshAccessAndReconnect;
 
 // 3. Auth State
 onAuthStateChanged(auth, async (user) => {
   currentUser = user;
+  permErrors.clear();
   if (!user) {
     [unsubConvs, unsubGroups, unsubMessages, unsubStatuses, unsubCallsIn, unsubCallsOut].forEach((u) => u && u());
     $("app-view").classList.add("hidden");
     if (!settings.maintenanceMode) $("login-view").classList.remove("hidden");
+    paintPermStatus();
     return;
   }
-  const uSnap = await getDoc(doc(db, "users", user.uid));
-  myProfile = uSnap.exists() ? uSnap.data() : { displayName: user.displayName || user.email };
-  if (myProfile.accountStatus && myProfile.accountStatus !== "APPROVED") {
-    $("login-err").textContent = `Account status is ${myProfile.accountStatus}. Only APPROVED accounts can chat.`;
+
+  try {
+    const res = await ensureChatAccess(user);
+    if (!res.ok) {
+      $("login-err").textContent = res.reason;
+      $("login-err").classList.remove("hidden");
+      await signOut(auth);
+      return;
+    }
+    myProfile = res.profile || { displayName: user.displayName || user.email, accountStatus: "APPROVED" };
+    $("rail-user-name").textContent = myProfile.displayName || user.email || "User";
+    $("login-view").classList.add("hidden");
+    if (!settings.maintenanceMode) $("app-view").classList.remove("hidden");
+    paintPermStatus();
+    startListeners();
+  } catch (err) {
+    $("login-err").textContent = humanPermError("Sign-in verification", err);
     $("login-err").classList.remove("hidden");
-    await signOut(auth);
-    return;
+    toast(humanPermError("Sign-in verification", err), "error");
   }
-  $("login-view").classList.add("hidden");
-  if (!settings.maintenanceMode) $("app-view").classList.remove("hidden");
-  startListeners();
 });
 
 function startListeners() {
@@ -165,36 +381,49 @@ function startListeners() {
   unsubConvs = onSnapshot(
     query(collection(db, "conversations"), where("participants", "array-contains", currentUser.uid)),
     (snap) => {
+      recordPermError("convs", "", null);
       conversations = snap.docs
         .map((d) => ({ id: d.id, ...d.data() }))
         .filter((c) => c.participantInfo?.[currentUser.uid]?.deleted !== true)
         .sort((a, b) => (b.lastMessageAtMs || 0) - (a.lastMessageAtMs || 0));
+      const totalUnread = conversations.reduce((sum, c) => sum + (Number(c.participantInfo?.[currentUser.uid]?.unreadCount) || 0), 0);
+      const badge = $("unread-badge");
+      if (badge) {
+        badge.textContent = totalUnread > 99 ? "99+" : String(totalUnread);
+        badge.classList.toggle("hidden", totalUnread <= 0);
+      }
       if (activeTab === "chats") renderList();
     },
-    (err) => console.warn("conversations:", err.message)
+    (err) => recordPermError("convs", "Chats", err)
   );
 
   unsubGroups = onSnapshot(
     query(collection(db, "groups"), where("memberIds", "array-contains", currentUser.uid)),
     (snap) => {
+      recordPermError("groups", "", null);
       groups = snap.docs
         .map((d) => ({ id: d.id, ...d.data() }))
         .sort((a, b) => (b.lastMessageAtMs || 0) - (a.lastMessageAtMs || 0));
       if (activeTab === "groups") renderList();
     },
-    (err) => console.warn("groups:", err.message)
+    (err) => recordPermError("groups", "Groups", err)
   );
 
-  unsubStatuses = onSnapshot(collection(db, "statuses"), (snap) => {
-    const now = Date.now();
-    statuses = snap.docs
-      .map((d) => ({ id: d.id, ...d.data() }))
-      .filter((s) => !s.expiresAtMs || s.expiresAtMs > now)
-      .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
-    const hasUnviewed = statuses.some((s) => s.uid !== currentUser.uid && !(s.viewers || []).includes(currentUser.uid));
-    $("status-dot").classList.toggle("hidden", !hasUnviewed);
-    if (activeTab === "status") renderList();
-  }, () => {});
+  unsubStatuses = onSnapshot(
+    collection(db, "statuses"),
+    (snap) => {
+      recordPermError("statuses", "", null);
+      const now = Date.now();
+      statuses = snap.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .filter((s) => !s.expiresAtMs || s.expiresAtMs > now)
+        .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+      const hasUnviewed = statuses.some((s) => s.uid !== currentUser.uid && !(s.viewers || []).includes(currentUser.uid));
+      $("status-dot").classList.toggle("hidden", !hasUnviewed);
+      if (activeTab === "status") renderList();
+    },
+    (err) => recordPermError("statuses", "Status", err)
+  );
 
   let callsIn = [];
   let callsOut = [];
@@ -205,23 +434,33 @@ function startListeners() {
     if (activeTab === "calls") renderList();
   };
 
-  unsubCallsIn = onSnapshot(query(collection(db, "calls"), where("calleeUid", "==", currentUser.uid)), (snap) => {
-    callsIn = snap.docs.map((d) => ({ id: d.id, dir: "IN", ...d.data() }));
-    mergeCalls();
-    const ringing = callsIn.find((c) => c.status === "RINGING");
-    if (ringing && !activeCallId) {
-      showDesktopNotif("Incoming CodeBihin Call", `${ringing.callerName || "User"} is calling…`);
-      openCallScreen({ callId: ringing.id, peerUid: ringing.callerUid, peerName: ringing.callerName || "User", isVideo: !!ringing.isVideo, isIncoming: true });
-    }
-  }, () => {});
+  unsubCallsIn = onSnapshot(
+    query(collection(db, "calls"), where("calleeUid", "==", currentUser.uid)),
+    (snap) => {
+      recordPermError("callsIn", "", null);
+      callsIn = snap.docs.map((d) => ({ id: d.id, dir: "IN", ...d.data() }));
+      mergeCalls();
+      const ringing = callsIn.find((c) => c.status === "RINGING");
+      if (ringing && !activeCallId) {
+        showDesktopNotif("Incoming CodeBihin Call", `${ringing.callerName || "User"} is calling…`);
+        openCallScreen({ callId: ringing.id, peerUid: ringing.callerUid, peerName: ringing.callerName || "User", isVideo: !!ringing.isVideo, isIncoming: true });
+      }
+    },
+    (err) => recordPermError("callsIn", "Incoming Calls", err)
+  );
 
-  unsubCallsOut = onSnapshot(query(collection(db, "calls"), where("callerUid", "==", currentUser.uid)), (snap) => {
-    callsOut = snap.docs.map((d) => ({ id: d.id, dir: "OUT", ...d.data() }));
-    mergeCalls();
-  }, () => {});
+  unsubCallsOut = onSnapshot(
+    query(collection(db, "calls"), where("callerUid", "==", currentUser.uid)),
+    (snap) => {
+      recordPermError("callsOut", "", null);
+      callsOut = snap.docs.map((d) => ({ id: d.id, dir: "OUT", ...d.data() }));
+      mergeCalls();
+    },
+    (err) => recordPermError("callsOut", "Outgoing Calls", err)
+  );
 }
 
-// 4. Left List Pane Renderer (Chats / Status / Groups / Calls)
+// 4. Left List Pane Renderer
 function renderList() {
   const q = $("list-search").value.trim().toLowerCase();
   const listEl = $("chat-list");
@@ -245,10 +484,10 @@ function renderList() {
           <div class="row-sub">${mine.length ? `${mine.length} active update(s) • Tap to view` : "Tap + Post to share text or photo"}</div>
         </div>
       </div>
-      <div style="padding:10px 16px 4px;font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:0.06em">Recent Updates (24h)</div>
+      <div style="padding:10px 14px 4px;font-size:10.5px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:0.06em">Recent Updates (24h)</div>
     `;
     if (!byUser.size) {
-      html += `<div style="padding:26px 18px;text-align:center;color:var(--muted);font-size:13px">No recent status updates from others yet.</div>`;
+      html += `<div style="padding:26px 18px;text-align:center;color:var(--muted);font-size:13px">No recent status updates yet.</div>`;
     } else {
       for (const [uid, items] of byUser.entries()) {
         const unviewed = items.some((x) => !(x.viewers || []).includes(currentUser.uid));
@@ -334,7 +573,7 @@ function renderList() {
             </div>
             <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px">
               <span class="bubble-meta">${fmtTime(c.lastMessageAtMs)}</span>
-              ${unread > 0 ? `<span class="row-badge">${unread}</span>` : ""}
+              ${unread > 0 ? `<span class="row-badge">${unread > 99 ? "99+" : unread}</span>` : ""}
             </div>
           </div>`;
       }).join("")
@@ -364,8 +603,8 @@ function openChat(target) {
   $("active-title").textContent = target.title;
   $("active-sub").textContent = target.sub || "";
   const acctStatus = String(myProfile?.accountStatus || "APPROVED").toUpperCase();
-  const isAcctBlocked = acctStatus === "SUSPENDED" || acctStatus === "BLOCKED" || acctStatus === "REJECTED" || acctStatus === "PENDING_APPROVAL";
-  let blockReason = isAcctBlocked
+  const isAcctBlocked = ["SUSPENDED", "BLOCKED", "REJECTED", "PENDING_APPROVAL"].includes(acctStatus);
+  const blockReason = isAcctBlocked
     ? `Your account is ${acctStatus.replace(/_/g, " ")}. You cannot send messages.`
     : (settings.messagingEnabled === false ? "Messaging is temporarily paused by administration." : "");
 
@@ -384,6 +623,8 @@ function openChat(target) {
   if (blockReason) {
     $("app-notice").textContent = blockReason;
     $("app-notice").classList.remove("hidden");
+  } else if (!settings.appNotice) {
+    $("app-notice").classList.add("hidden");
   }
   $("btn-clear-chat").classList.toggle("hidden", target.kind !== "dm");
   $("btn-group-info").classList.toggle("hidden", target.kind !== "group");
@@ -397,19 +638,27 @@ function openChat(target) {
     ? collection(db, "groups", target.id, "messages")
     : collection(db, "conversations", target.id, "messages");
 
-  unsubMessages = onSnapshot(query(msgCol, orderBy("createdAtMs", "asc"), limitToLast(150)), (snap) => {
-    const msgs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-    const isInitial = seenMsgIds.size === 0;
-    msgs.forEach((m) => {
-      const sender = m.senderUid || m.senderId;
-      if (!isInitial && !seenMsgIds.has(m.id) && sender !== currentUser.uid) {
-        showDesktopNotif(target.title, m.text || "New message");
-      }
-      seenMsgIds.add(m.id);
-    });
-    lastMessages = msgs;
-    renderMessages(msgs);
-  });
+  unsubMessages = onSnapshot(
+    query(msgCol, orderBy("createdAtMs", "asc"), limitToLast(150)),
+    (snap) => {
+      recordPermError("msgs", "", null);
+      const msgs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      const isInitial = seenMsgIds.size === 0;
+      msgs.forEach((m) => {
+        const sender = m.senderUid || m.senderId;
+        if (!isInitial && !seenMsgIds.has(m.id) && sender !== currentUser.uid) {
+          showDesktopNotif(target.title, m.text || "New message");
+        }
+        seenMsgIds.add(m.id);
+      });
+      lastMessages = msgs;
+      renderMessages(msgs);
+    },
+    (err) => {
+      recordPermError("msgs", "Messages", err);
+      $("messages").innerHTML = `<div class="empty-chat"><p style="color:#dc2626;font-weight:600">${esc(humanPermError("Load Messages", err))}</p></div>`;
+    }
+  );
 
   if (target.kind === "dm") {
     updateDoc(doc(db, "conversations", target.id), { [`participantInfo.${currentUser.uid}.unreadCount`]: 0 }).catch(() => {});
@@ -458,24 +707,51 @@ function renderMessages(msgs) {
       const next = { ...(m.reactions || {}) };
       if (next[currentUser.uid] === b.dataset.react) delete next[currentUser.uid];
       else next[currentUser.uid] = b.dataset.react;
-      await updateDoc(doc(db, "groups", activeChat.id, "messages", m.id), { reactions: next });
+      try {
+        await updateDoc(doc(db, "groups", activeChat.id, "messages", m.id), { reactions: next });
+      } catch (err) { toast(humanPermError("Reaction", err), "error"); }
     };
   });
   el.querySelectorAll("[data-del]").forEach((b) => {
     b.onclick = async () => {
-      await updateDoc(doc(db, "groups", activeChat.id, "messages", b.dataset.del), {
-        deletedForEveryone: true, text: "This message was deleted", mediaUrl: "",
-      });
+      try {
+        await updateDoc(doc(db, "groups", activeChat.id, "messages", b.dataset.del), {
+          deletedForEveryone: true, text: "This message was deleted", mediaUrl: "",
+        });
+      } catch (err) { toast(humanPermError("Delete message", err), "error"); }
     };
   });
+}
+
+async function ensureDmConversationDoc(convId, peerUid, peerName) {
+  const ref = doc(db, "conversations", convId);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) {
+    const mySafe = String(myProfile?.displayName || currentUser.displayName || "User").slice(0, 80);
+    const peerSafe = String(peerName || "CodeBihin User").slice(0, 80);
+    await setDoc(ref, {
+      conversationId: convId,
+      participants: [currentUser.uid, peerUid].sort(),
+      type: "direct",
+      hasMessages: false,
+      lastMessageText: "",
+      lastSenderUid: "",
+      lastMessageAtMs: 0,
+      participantInfo: {
+        [currentUser.uid]: { displayName: mySafe, unreadCount: 0, clearedAtMs: 0, deleted: false },
+        [peerUid]: { displayName: peerSafe, unreadCount: 0, clearedAtMs: 0, deleted: false },
+      },
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
 }
 
 async function sendMessagePayload({ text, messageType = "TEXT", mediaUrl = "", mediaName = "", latitude = null, longitude = null }) {
   if (!activeChat || !currentUser) return;
   const now = Date.now();
-  const clean = String(text || "").trim();
-  if (!clean && !mediaUrl) return;
-  const myName = myProfile?.displayName || currentUser.displayName || "User";
+  const clean = String(text || "").trim() || (mediaName || "Attachment");
+  const myName = String(myProfile?.displayName || currentUser.displayName || "User").slice(0, 80);
 
   if (activeChat.kind === "group") {
     const payload = {
@@ -487,25 +763,34 @@ async function sendMessagePayload({ text, messageType = "TEXT", mediaUrl = "", m
     await addDoc(collection(db, "groups", activeChat.id, "messages"), payload);
     await updateDoc(doc(db, "groups", activeChat.id), {
       lastMessagePreview: clean.slice(0, 80), lastSenderName: myName, lastMessageAtMs: now, updatedAt: serverTimestamp(),
-    });
+    }).catch(() => {});
   } else {
+    await ensureDmConversationDoc(activeChat.id, activeChat.peerUid, activeChat.title);
     const ref = doc(collection(db, "conversations", activeChat.id, "messages"));
     const payload = {
       messageId: ref.id, conversationId: activeChat.id, senderUid: currentUser.uid, recipientUid: activeChat.peerUid,
-      text: clean, messageType, status: "DELIVERED", readBy: [currentUser.uid], createdAt: serverTimestamp(), createdAtMs: now,
+      text: clean.slice(0, 4000), messageType, status: "DELIVERED", readBy: [currentUser.uid], createdAt: serverTimestamp(), createdAtMs: now,
     };
     if (mediaUrl) payload.mediaUrl = mediaUrl;
     if (mediaName) payload.mediaName = mediaName;
     if (latitude != null && longitude != null) { payload.latitude = latitude; payload.longitude = longitude; payload.isLiveLocation = true; }
     await setDoc(ref, payload);
-    await updateDoc(doc(db, "conversations", activeChat.id), {
-      hasMessages: true, lastMessageText: clean.slice(0, 120), lastSenderUid: currentUser.uid,
-      lastMessageAt: serverTimestamp(), lastMessageAtMs: now, updatedAt: serverTimestamp(),
-      [`participantInfo.${currentUser.uid}.unreadCount`]: 0,
-      [`participantInfo.${currentUser.uid}.deleted`]: false,
-      [`participantInfo.${activeChat.peerUid}.deleted`]: false,
-      [`participantInfo.${activeChat.peerUid}.unreadCount`]: increment(1),
-    });
+    // Update conversation preview (fallback gracefully if peerInfo update is constrained)
+    try {
+      await updateDoc(doc(db, "conversations", activeChat.id), {
+        hasMessages: true, lastMessageText: clean.slice(0, 120), lastSenderUid: currentUser.uid,
+        lastMessageAt: serverTimestamp(), lastMessageAtMs: now, updatedAt: serverTimestamp(),
+        [`participantInfo.${currentUser.uid}.unreadCount`]: 0,
+        [`participantInfo.${currentUser.uid}.deleted`]: false,
+        [`participantInfo.${activeChat.peerUid}.deleted`]: false,
+        [`participantInfo.${activeChat.peerUid}.unreadCount`]: increment(1),
+      });
+    } catch {
+      await updateDoc(doc(db, "conversations", activeChat.id), {
+        hasMessages: true, lastMessageText: clean.slice(0, 120), lastSenderUid: currentUser.uid,
+        lastMessageAt: serverTimestamp(), lastMessageAtMs: now, updatedAt: serverTimestamp(),
+      }).catch(() => {});
+    }
   }
 }
 
@@ -514,7 +799,13 @@ $("composer").addEventListener("submit", async (e) => {
   const text = $("msg-input").value.trim();
   if (!text) return;
   $("msg-input").value = "";
-  try { await sendMessagePayload({ text }); } catch (err) { alert(err.message); }
+  try {
+    await sendMessagePayload({ text });
+  } catch (err) {
+    $("msg-input").value = text;
+    recordPermError("send", "Send Message", err);
+    toast(humanPermError("Send Message", err), "error");
+  }
 });
 
 // Media, Files & Voice Notes via Supabase + Firestore mediaFiles registry
@@ -534,19 +825,23 @@ $("pick-image").onchange = async (e) => {
   const file = e.target.files?.[0]; e.target.value = "";
   if (!file || !activeChat) return;
   try {
+    toast("Uploading photo…");
     const up = await uploadToSupabase("chat-media", activeChat.id, file);
     await registerMediaInFirebase(up, "chat-media", file.type);
     await sendMessagePayload({ text: file.name || "Photo", messageType: "IMAGE", mediaUrl: up.publicUrl, mediaName: up.name });
-  } catch (err) { alert(err.message); }
+    toast("Photo sent!", "success");
+  } catch (err) { toast(humanPermError("Photo upload", err), "error"); }
 };
 $("pick-file").onchange = async (e) => {
   const file = e.target.files?.[0]; e.target.value = "";
   if (!file || !activeChat) return;
   try {
+    toast("Uploading file…");
     const up = await uploadToSupabase("chat-files", activeChat.id, file);
     await registerMediaInFirebase(up, "chat-files", file.type);
     await sendMessagePayload({ text: `File: ${up.name}`, messageType: "FILE", mediaUrl: up.publicUrl, mediaName: up.name });
-  } catch (err) { alert(err.message); }
+    toast("File sent!", "success");
+  } catch (err) { toast(humanPermError("File upload", err), "error"); }
 };
 
 $("btn-voice-note").onclick = async () => {
@@ -566,31 +861,36 @@ $("btn-voice-note").onclick = async () => {
       const blob = new Blob(voiceChunks, { type: "audio/webm" });
       const file = new File([blob], `voice_${Date.now()}.webm`, { type: "audio/webm" });
       try {
+        toast("Sending voice note…");
         const up = await uploadToSupabase("chat-media", activeChat.id, file);
         await registerMediaInFirebase(up, "chat-media", "audio/webm");
         await sendMessagePayload({ text: "Voice note", messageType: "AUDIO", mediaUrl: up.publicUrl, mediaName: up.name });
-      } catch (err) { alert(err.message); }
+        toast("Voice note sent!", "success");
+      } catch (err) { toast(humanPermError("Voice note", err), "error"); }
     };
     mediaRecorder.start();
     $("btn-voice-note").classList.add("recording");
+    toast("Recording voice note… tap mic again to send.");
   } catch (err) {
-    alert("Microphone permission is required for voice notes: " + err.message);
+    toast("Microphone permission required: " + err.message, "error");
   }
 };
 
 $("btn-share-loc").onclick = () => {
-  if (!activeChat || !navigator.geolocation) return alert("Geolocation unavailable.");
+  if (!activeChat || !navigator.geolocation) return toast("Geolocation unavailable.", "error");
+  toast("Getting your location…");
   navigator.geolocation.getCurrentPosition(async (pos) => {
     const { latitude, longitude } = pos.coords;
     const mapsUrl = `https://maps.google.com/?q=${latitude},${longitude}`;
     try {
       await upsertLiveLocation({ roomId: activeChat.id, userId: currentUser.uid, displayName: myProfile?.displayName || "User", latitude, longitude });
       await sendMessagePayload({ text: `Live location (30m): ${mapsUrl}`, messageType: "LOCATION", mediaUrl: mapsUrl, latitude, longitude });
-    } catch (err) { alert(err.message); }
-  }, (err) => alert("Location permission denied: " + err.message));
+      toast("Live location shared!", "success");
+    } catch (err) { toast(humanPermError("Live location", err), "error"); }
+  }, (err) => toast("Location permission denied: " + err.message, "error"));
 };
 
-// 6. Smooth Full-Screen WebRTC Calling with Mic/Cam Permissions & Screen Share
+// 6. Smooth Full-Screen WebRTC Calling
 async function acquireMedia(isVideo) {
   $("call-perm-badge").textContent = isVideo ? "🔒 Requesting Camera & Mic…" : "🔒 Requesting Microphone…";
   try {
@@ -603,7 +903,7 @@ async function acquireMedia(isVideo) {
       $("local-video").classList.remove("hidden");
     }
     return true;
-  } catch (err) {
+  } catch {
     $("call-perm-badge").textContent = "⚠️ Allow Mic/Cam in browser settings";
     $("call-retry-perm").classList.remove("hidden");
     return false;
@@ -651,15 +951,9 @@ async function setupPeerConnection(callId, isCaller) {
   pc.oniceconnectionstatechange = () => {
     if (!pc) return;
     const st = pc.iceConnectionState;
-    if (st === "connected" || st === "completed") {
-      $("call-status-label").textContent = "Connected";
-    } else if (st === "disconnected") {
-      $("call-status-label").textContent = "Reconnecting audio/video…";
-      try { pc.restartIce?.(); } catch {}
-    } else if (st === "failed") {
-      $("call-status-label").textContent = "Connection lost — retrying…";
-      try { pc.restartIce?.(); } catch {}
-    }
+    if (st === "connected" || st === "completed") $("call-status-label").textContent = "Connected";
+    else if (st === "disconnected") { $("call-status-label").textContent = "Reconnecting audio/video…"; try { pc.restartIce?.(); } catch {} }
+    else if (st === "failed") { $("call-status-label").textContent = "Connection lost — retrying…"; try { pc.restartIce?.(); } catch {} }
   };
   const outCol = collection(db, "calls", callId, isCaller ? "offerCandidates" : "answerCandidates");
   const inCol = collection(db, "calls", callId, isCaller ? "answerCandidates" : "offerCandidates");
@@ -721,7 +1015,7 @@ async function openCallScreen({ callId, peerUid, peerName, isVideo, isIncoming }
     if (!isIncoming && data.answer && pc && !pc.currentRemoteDescription) {
       await pc.setRemoteDescription(new RTCSessionDescription(data.answer)).catch(() => {});
     }
-  });
+  }, () => {});
 
   if (isIncoming) {
     $("call-accept-btn").onclick = async () => {
@@ -752,12 +1046,16 @@ async function openCallScreen({ callId, peerUid, peerName, isVideo, isIncoming }
 }
 
 async function startOutgoingCall(peerUid, peerName, isVideo) {
-  const ref = doc(collection(db, "calls"));
-  await setDoc(ref, {
-    callId: ref.id, callerUid: currentUser.uid, callerName: myProfile?.displayName || "User",
-    calleeUid: peerUid, calleeName: peerName, isVideo, status: "RINGING", createdAtMs: Date.now(),
-  });
-  openCallScreen({ callId: ref.id, peerUid, peerName, isVideo, isIncoming: false });
+  try {
+    const ref = doc(collection(db, "calls"));
+    await setDoc(ref, {
+      callId: ref.id, callerUid: currentUser.uid, callerName: myProfile?.displayName || "User",
+      calleeUid: peerUid, calleeName: peerName, isVideo, status: "RINGING", createdAtMs: Date.now(),
+    });
+    openCallScreen({ callId: ref.id, peerUid, peerName, isVideo, isIncoming: false });
+  } catch (err) {
+    toast(humanPermError("Start Call", err), "error");
+  }
 }
 
 $("btn-call-audio").onclick = () => activeChat?.kind === "dm" && startOutgoingCall(activeChat.peerUid, activeChat.title, false);
@@ -785,25 +1083,32 @@ function openPostStatusModal() {
   });
   $("st-post-text").onclick = async () => {
     const text = $("st-text").value.trim();
-    if (!text) return alert("Enter status text.");
-    const now = Date.now();
-    await addDoc(collection(db, "statuses"), {
-      uid: currentUser.uid, displayName: myProfile?.displayName || "User", type: "TEXT",
-      text, bgColor: chosenBg, mediaUrl: "", viewers: [currentUser.uid], createdAtMs: now, expiresAtMs: now + 86400000,
-    });
-    $("modal-bg").classList.add("hidden");
+    if (!text) return toast("Enter status text.", "error");
+    try {
+      const now = Date.now();
+      await addDoc(collection(db, "statuses"), {
+        uid: currentUser.uid, displayName: myProfile?.displayName || "User", type: "TEXT",
+        text, bgColor: chosenBg, mediaUrl: "", viewers: [currentUser.uid], createdAtMs: now, expiresAtMs: now + 86400000,
+      });
+      $("modal-bg").classList.add("hidden");
+      toast("Status posted!", "success");
+    } catch (err) { toast(humanPermError("Post Status", err), "error"); }
   };
   $("st-post-photo").onclick = async () => {
     const file = $("st-photo").files?.[0];
-    if (!file) return alert("Choose an image.");
-    const up = await uploadToSupabase("chat-media", `status_${currentUser.uid}`, file);
-    await registerMediaInFirebase(up, "chat-media", file.type);
-    const now = Date.now();
-    await addDoc(collection(db, "statuses"), {
-      uid: currentUser.uid, displayName: myProfile?.displayName || "User", type: "IMAGE",
-      text: $("st-text").value.trim(), bgColor: "#000", mediaUrl: up.publicUrl, viewers: [currentUser.uid], createdAtMs: now, expiresAtMs: now + 86400000,
-    });
-    $("modal-bg").classList.add("hidden");
+    if (!file) return toast("Choose an image.", "error");
+    try {
+      toast("Uploading status photo…");
+      const up = await uploadToSupabase("chat-media", `status_${currentUser.uid}`, file);
+      await registerMediaInFirebase(up, "chat-media", file.type);
+      const now = Date.now();
+      await addDoc(collection(db, "statuses"), {
+        uid: currentUser.uid, displayName: myProfile?.displayName || "User", type: "IMAGE",
+        text: $("st-text").value.trim(), bgColor: "#000000", mediaUrl: up.publicUrl, viewers: [currentUser.uid], createdAtMs: now, expiresAtMs: now + 86400000,
+      });
+      $("modal-bg").classList.add("hidden");
+      toast("Photo status posted!", "success");
+    } catch (err) { toast(humanPermError("Photo Status", err), "error"); }
   };
 }
 
@@ -812,7 +1117,7 @@ function showStoryAt(idx) {
   if (idx >= storyQueue.length) { $("story-overlay").classList.add("hidden"); return; }
   storyIndex = idx;
   const s = storyQueue[idx];
-  $("story-card").style.background = s.bgColor || "#0b4447";
+  $("story-card").style.background = safeBg(s.bgColor);
   $("story-name").textContent = s.displayName || "User";
   $("story-avatar").textContent = (s.displayName || "U").slice(0, 1).toUpperCase();
   $("story-time").textContent = fmtTime(s.createdAtMs);
@@ -822,8 +1127,11 @@ function showStoryAt(idx) {
     ? `<img src="${esc(s.mediaUrl)}" alt="Status" />`
     : `<div style="position:relative;z-index:2">${esc(s.text || "")}</div>`;
   $("story-delete").onclick = async () => {
-    await deleteDoc(doc(db, "statuses", s.id));
-    $("story-overlay").classList.add("hidden");
+    try {
+      await deleteDoc(doc(db, "statuses", s.id));
+      $("story-overlay").classList.add("hidden");
+      toast("Status deleted.", "success");
+    } catch (err) { toast(humanPermError("Delete Status", err), "error"); }
   };
   if (s.uid !== currentUser.uid && !(s.viewers || []).includes(currentUser.uid)) {
     updateDoc(doc(db, "statuses", s.id), { viewers: arrayUnion(currentUser.uid) }).catch(() => {});
@@ -845,16 +1153,24 @@ function openStoryViewer(list) {
 $("story-close").onclick = () => { clearInterval(storyTimer); $("story-overlay").classList.add("hidden"); };
 $("story-next").onclick = () => showStoryAt(storyIndex + 1);
 
-// 8. Navigation, Group Info, Search & Modals
+// 8. Smooth Tab Glider Navigation & Modals
+const TAB_ORDER = ["chats", "status", "groups", "calls"];
 function setTab(name) {
   activeTab = name;
-  ["chats", "status", "groups", "calls"].forEach((t) => $(`tab-${t}`).classList.toggle("active", t === name));
+  const idx = Math.max(0, TAB_ORDER.indexOf(name));
+  TAB_ORDER.forEach((t) => $(`tab-${t}`).classList.toggle("active", t === name));
+  document.querySelectorAll(".seg-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
+  const glider = $("seg-glider");
+  if (glider) glider.style.transform = `translateX(${idx * 100}%)`;
+  closeMobileDrawer();
   renderList();
 }
 $("tab-chats").onclick = () => setTab("chats");
 $("tab-status").onclick = () => setTab("status");
 $("tab-groups").onclick = () => setTab("groups");
 $("tab-calls").onclick = () => setTab("calls");
+document.querySelectorAll(".seg-tab").forEach((btn) => { btn.onclick = () => setTab(btn.dataset.tab); });
+
 $("list-search").oninput = renderList;
 $("btn-mobile-back").onclick = () => $("app-view").classList.remove("chat-open");
 $("modal-close").onclick = () => $("modal-bg").classList.add("hidden");
@@ -864,16 +1180,17 @@ $("msg-search-input").oninput = () => renderMessages(lastMessages);
 
 $("btn-clear-chat").onclick = async () => {
   if (!activeChat || activeChat.kind !== "dm") return;
-  await updateDoc(doc(db, "conversations", activeChat.id), { [`participantInfo.${currentUser.uid}.clearedAtMs`]: Date.now(), [`participantInfo.${currentUser.uid}.unreadCount`]: 0 });
-  $("messages").innerHTML = `<div class="empty-chat"><p>Chat cleared from your view.</p></div>`;
+  try {
+    await updateDoc(doc(db, "conversations", activeChat.id), { [`participantInfo.${currentUser.uid}.clearedAtMs`]: Date.now(), [`participantInfo.${currentUser.uid}.unreadCount`]: 0 });
+    $("messages").innerHTML = `<div class="empty-chat"><p>Chat cleared from your view.</p></div>`;
+    toast("Chat cleared.", "success");
+  } catch (err) { toast(humanPermError("Clear Chat", err), "error"); }
 };
 
 function syncNetBanner() {
   const bar = $("net-status-bar");
   if (!bar) return;
-  const offline = !navigator.onLine;
-  bar.classList.toggle("hidden", !offline);
-  bar.style.display = offline ? "flex" : "none";
+  bar.classList.toggle("hidden", navigator.onLine);
 }
 window.addEventListener("offline", syncNetBanner);
 window.addEventListener("online", () => {
@@ -900,10 +1217,17 @@ async function renderGroupInfoModal() {
   $("modal-body").innerHTML = "Loading group details…";
   $("modal-bg").classList.remove("hidden");
 
-  const [gSnap, mSnap] = await Promise.all([
-    getDoc(doc(db, "groups", gid)),
-    getDocs(collection(db, "groups", gid, "members")),
-  ]);
+  let gSnap, mSnap;
+  try {
+    [gSnap, mSnap] = await Promise.all([
+      getDoc(doc(db, "groups", gid)),
+      getDocs(collection(db, "groups", gid, "members")),
+    ]);
+  } catch (err) {
+    $("modal-body").innerHTML = `<div class="err">${esc(humanPermError("Load Group", err))}</div>`;
+    return;
+  }
+
   const gData = gSnap.data() || {};
   const members = mSnap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => {
     const rank = { OWNER: 0, ADMIN: 1, MODERATOR: 2, MEMBER: 3, RESTRICTED: 4 };
@@ -911,7 +1235,7 @@ async function renderGroupInfoModal() {
   });
   const me = members.find((m) => m.id === currentUser.uid || m.userId === currentUser.uid);
   const myRole = gData.ownerId === currentUser.uid ? "OWNER" : (me?.role || "MEMBER");
-  const isOwnerRole = myRole === "OWNER";
+  const isOwnerRole = myRole === "OWNER" || isVerifiedOwner;
   const isAdmin = isOwnerRole || myRole === "ADMIN";
   const isMod = myRole === "MODERATOR";
 
@@ -946,7 +1270,7 @@ async function renderGroupInfoModal() {
     <div style="display:flex;flex-direction:column;gap:7px">
       <button id="g-exit" class="btn btn-ghost" style="color:#dc2626;text-align:left">↩ Exit Group</button>
       <button id="g-report" class="btn btn-ghost" style="color:#dc2626;text-align:left">👎 Report Group</button>
-      ${isOwnerRole ? `<button id="g-delete" class="btn" style="background:#dc2626;color:#fff">🗑 Delete Group (Owner)</button>` : ""}
+      ${isOwnerRole ? `<button id="g-delete" class="btn btn-danger">🗑 Delete Group (Owner)</button>` : ""}
     </div>
   `;
 
@@ -1002,9 +1326,7 @@ async function renderGroupInfoModal() {
             await deleteDoc(doc(db, "groups", gid, "members", tUid));
           }
           renderGroupInfoModal();
-        } catch (err) {
-          alert("Action denied: " + err.message);
-        }
+        } catch (err) { toast(humanPermError("Group action", err), "error"); }
       };
     });
   };
@@ -1018,35 +1340,40 @@ async function renderGroupInfoModal() {
 
   if ($("g-copy-invite")) {
     $("g-copy-invite").onclick = async () => {
-      const token = Math.random().toString(36).slice(2, 14);
-      await setDoc(doc(db, "groups", gid, "invitations", token), { token, active: true, maxUses: 0, useCount: 0, createdBy: currentUser.uid, createdAtMs: Date.now() });
-      const link = `https://codebihin.in/join/${gid}?token=${token}`;
-      navigator.clipboard?.writeText(link);
-      alert("Invite link copied: " + link);
+      try {
+        const token = Math.random().toString(36).slice(2, 14);
+        await setDoc(doc(db, "groups", gid, "invitations", token), { token, active: true, maxUses: 0, useCount: 0, createdBy: currentUser.uid, createdAtMs: Date.now() });
+        const link = `https://codebihin.in/join/${gid}?token=${token}`;
+        navigator.clipboard?.writeText(link);
+        toast("Invite link copied!", "success");
+      } catch (err) { toast(humanPermError("Invite Link", err), "error"); }
     };
   }
   if ($("g-add-member")) {
     $("g-add-member").onclick = async () => {
-      const dir = await loadDirectory();
-      const existing = new Set(members.map((m) => m.id));
-      const cands = dir.filter((u) => !existing.has(u.uid));
-      $("modal-body").innerHTML = `
-        <div style="font-weight:700;margin-bottom:8px">Add Approved User</div>
-        ${cands.map((u) => `<div class="chat-row add-u" data-uid="${esc(u.uid)}" data-name="${esc(u.displayName || "User")}"><div class="avatar">${esc((u.displayName || "U").slice(0, 1).toUpperCase())}</div><div class="row-meta"><div class="row-name">${esc(u.displayName || u.uid)}</div></div><span>+</span></div>`).join("") || `<p style="color:var(--muted)">No new approved users available.</p>`}
-        <button id="g-back-info" class="btn btn-ghost" style="width:100%;margin-top:10px">← Back</button>
-      `;
-      $("g-back-info").onclick = renderGroupInfoModal;
-      $("modal-body").querySelectorAll(".add-u").forEach((r) => {
-        r.onclick = async () => {
-          try {
-            await setDoc(doc(db, "groups", gid, "members", r.dataset.uid), {
-              userId: r.dataset.uid, displayName: r.dataset.name, photoUrl: "", role: "MEMBER", status: "ACTIVE", muted: false, restricted: false, joinedAtMs: Date.now(),
-            });
-            await updateDoc(doc(db, "groups", gid), { memberIds: arrayUnion(r.dataset.uid), memberCount: increment(1), updatedAt: serverTimestamp() });
-            renderGroupInfoModal();
-          } catch (err) { alert(err.message); }
-        };
-      });
+      try {
+        const dir = await loadDirectory();
+        const existing = new Set(members.map((m) => m.id));
+        const cands = dir.filter((u) => !existing.has(u.uid));
+        $("modal-body").innerHTML = `
+          <div style="font-weight:700;margin-bottom:8px">Add Approved User</div>
+          ${cands.map((u) => `<div class="chat-row add-u" data-uid="${esc(u.uid)}" data-name="${esc(u.displayName || "User")}"><div class="avatar">${esc((u.displayName || "U").slice(0, 1).toUpperCase())}</div><div class="row-meta"><div class="row-name">${esc(u.displayName || u.uid)}</div></div><span>+</span></div>`).join("") || `<p style="color:var(--muted)">No new approved users available.</p>`}
+          <button id="g-back-info" class="btn btn-ghost" style="width:100%;margin-top:10px">← Back</button>
+        `;
+        $("g-back-info").onclick = renderGroupInfoModal;
+        $("modal-body").querySelectorAll(".add-u").forEach((r) => {
+          r.onclick = async () => {
+            try {
+              await setDoc(doc(db, "groups", gid, "members", r.dataset.uid), {
+                userId: r.dataset.uid, displayName: r.dataset.name, photoUrl: "", role: "MEMBER", status: "ACTIVE", muted: false, restricted: false, joinedAtMs: Date.now(),
+              });
+              await updateDoc(doc(db, "groups", gid), { memberIds: arrayUnion(r.dataset.uid), memberCount: increment(1), updatedAt: serverTimestamp() });
+              toast("Member added!", "success");
+              renderGroupInfoModal();
+            } catch (err) { toast(humanPermError("Add Member", err), "error"); }
+          };
+        });
+      } catch (err) { toast(humanPermError("Directory", err), "error"); }
     };
   }
   $("g-exit").onclick = async () => {
@@ -1057,12 +1384,13 @@ async function renderGroupInfoModal() {
       $("modal-bg").classList.add("hidden");
       activeChat = null;
       $("messages").innerHTML = `<div class="empty-chat"><p>You exited the group.</p></div>`;
-    } catch (err) { alert(err.message); }
+      toast("Exited group.", "success");
+    } catch (err) { toast(humanPermError("Exit Group", err), "error"); }
   };
   $("g-report").onclick = async () => {
     const reason = prompt("Reason for reporting this group:") || "Reported by member";
     await addDoc(collection(db, "groups", gid, "auditLogs"), { actorUid: currentUser.uid, action: "GROUP_REPORTED", targetUid: gid, note: reason.slice(0, 300), createdAtMs: Date.now() }).catch(() => {});
-    alert("Group report logged.");
+    toast("Group report logged.", "success");
   };
   if ($("g-delete")) {
     $("g-delete").onclick = async () => {
@@ -1072,7 +1400,8 @@ async function renderGroupInfoModal() {
         $("modal-bg").classList.add("hidden");
         activeChat = null;
         $("messages").innerHTML = `<div class="empty-chat"><p>Group deleted permanently.</p></div>`;
-      } catch (err) { alert("Only owner can delete: " + err.message); }
+        toast("Group deleted.", "success");
+      } catch (err) { toast(humanPermError("Delete Group", err), "error"); }
     };
   }
 }
@@ -1080,46 +1409,62 @@ async function renderGroupInfoModal() {
 $("btn-group-info").onclick = renderGroupInfoModal;
 
 async function loadDirectory() {
-  const snap = await getDocs(query(collection(db, "publicProfiles"), where("accountStatus", "==", "APPROVED")));
-  return snap.docs.map((d) => ({ uid: d.id, ...d.data() })).filter((u) => u.uid !== currentUser.uid);
+  try {
+    const snap = await getDocs(query(collection(db, "publicProfiles"), where("accountStatus", "==", "APPROVED")));
+    return snap.docs.map((d) => ({ uid: d.id, ...d.data() })).filter((u) => u.uid !== currentUser.uid);
+  } catch (err) {
+    if (isVerifiedOwner) {
+      const uSnap = await getDocs(query(collection(db, "users"), where("accountStatus", "==", "APPROVED")));
+      return uSnap.docs.map((d) => ({ uid: d.id, ...d.data() })).filter((u) => u.uid !== currentUser.uid);
+    }
+    throw err;
+  }
 }
 
 async function openNewChatModal() {
+  closeMobileDrawer();
   $("modal-title").textContent = "Start New Chat";
   $("modal-body").innerHTML = "Loading users…";
   $("modal-bg").classList.remove("hidden");
-  const users = await loadDirectory();
+  let users = [];
+  try {
+    users = await loadDirectory();
+  } catch (err) {
+    $("modal-body").innerHTML = `<div class="err">${esc(humanPermError("Load Users", err))}</div>`;
+    return;
+  }
   $("modal-body").innerHTML = users.length
     ? users.map((u) => `<div class="chat-row" data-uid="${esc(u.uid)}" data-name="${esc(u.displayName || "User")}"><div class="avatar">${esc((u.displayName || "U").slice(0, 1).toUpperCase())}</div><div class="row-meta"><div class="row-name">${esc(u.displayName || "CodeBihin User")}</div></div></div>`).join("")
     : `<p style="color:var(--muted)">No other approved users found.</p>`;
   $("modal-body").querySelectorAll(".chat-row").forEach((row) => {
     row.onclick = async () => {
-      const peerUid = row.dataset.uid, peerName = row.dataset.name;
-      const convId = pairId(currentUser.uid, peerUid);
-      const ref = doc(db, "conversations", convId);
-      if (!(await getDoc(ref)).exists()) {
-        await setDoc(ref, {
-          conversationId: convId, participants: [currentUser.uid, peerUid].sort(), type: "direct",
-          hasMessages: false, lastMessageText: "", lastSenderUid: "", lastMessageAtMs: 0,
-          participantInfo: {
-            [currentUser.uid]: { displayName: myProfile?.displayName || "User", unreadCount: 0, clearedAtMs: 0, deleted: false },
-            [peerUid]: { displayName: peerName, unreadCount: 0, clearedAtMs: 0, deleted: false },
-          },
-          createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
-        });
+      try {
+        const peerUid = row.dataset.uid, peerName = row.dataset.name;
+        const convId = pairId(currentUser.uid, peerUid);
+        await ensureDmConversationDoc(convId, peerUid, peerName);
+        $("modal-bg").classList.add("hidden");
+        setTab("chats");
+        openChat({ kind: "dm", id: convId, title: peerName, peerUid, sub: "Direct conversation" });
+      } catch (err) {
+        recordPermError("newChat", "Start Chat", err);
+        toast(humanPermError("Start Chat", err), "error");
       }
-      $("modal-bg").classList.add("hidden");
-      setTab("chats");
-      openChat({ kind: "dm", id: convId, title: peerName, peerUid, sub: "Direct conversation" });
     };
   });
 }
 
 async function openNewGroupModal() {
+  closeMobileDrawer();
   $("modal-title").textContent = "Create Group";
   $("modal-body").innerHTML = "Loading members…";
   $("modal-bg").classList.remove("hidden");
-  const users = await loadDirectory();
+  let users = [];
+  try {
+    users = await loadDirectory();
+  } catch (err) {
+    $("modal-body").innerHTML = `<div class="err">${esc(humanPermError("Load Users", err))}</div>`;
+    return;
+  }
   $("modal-body").innerHTML = `
     <div class="field"><label>Group Name *</label><input id="g-name" class="input" placeholder="e.g. CodeBihin Team" /></div>
     <div class="field"><label>Description</label><input id="g-desc" class="input" placeholder="Optional description" /></div>
@@ -1132,24 +1477,30 @@ async function openNewGroupModal() {
   `;
   $("g-submit").onclick = async () => {
     const name = $("g-name").value.trim();
-    if (!name) return alert("Enter a group name.");
-    const picked = [...document.querySelectorAll(".g-pick:checked")].map((el) => ({ uid: el.value, name: el.dataset.name }));
-    const memberIds = [...new Set([currentUser.uid, ...picked.map((p) => p.uid)])];
-    const gRef = doc(collection(db, "groups"));
-    const now = Date.now();
-    await setDoc(gRef, {
-      groupId: gRef.id, name, description: $("g-desc").value.trim(), photoUrl: "", ownerId: currentUser.uid,
-      privacy: "PRIVATE", memberIds, memberCount: memberIds.length, messagePermission: "EVERYONE",
-      infoPermission: "ADMINS_ONLY", inviteLinkEnabled: true, requireJoinApproval: false,
-      lastMessagePreview: "Group created", lastSenderName: myProfile?.displayName || "Owner", lastMessageAtMs: now, createdAtMs: now, updatedAt: serverTimestamp(),
-    });
-    await setDoc(doc(db, "groups", gRef.id, "members", currentUser.uid), { userId: currentUser.uid, displayName: myProfile?.displayName || "Owner", photoUrl: "", role: "OWNER", status: "ACTIVE", muted: false, restricted: false, joinedAtMs: now });
-    for (const p of picked) {
-      await setDoc(doc(db, "groups", gRef.id, "members", p.uid), { userId: p.uid, displayName: p.name, photoUrl: "", role: "MEMBER", status: "ACTIVE", muted: false, restricted: false, joinedAtMs: now });
+    if (!name) return toast("Enter a group name.", "error");
+    try {
+      const picked = [...document.querySelectorAll(".g-pick:checked")].map((el) => ({ uid: el.value, name: el.dataset.name }));
+      const memberIds = [...new Set([currentUser.uid, ...picked.map((p) => p.uid)])];
+      const gRef = doc(collection(db, "groups"));
+      const now = Date.now();
+      await setDoc(gRef, {
+        groupId: gRef.id, name: name.slice(0, 100), description: $("g-desc").value.trim().slice(0, 1000), photoUrl: "", ownerId: currentUser.uid,
+        privacy: "PRIVATE", memberIds, memberCount: memberIds.length, messagePermission: "EVERYONE",
+        infoPermission: "ADMINS_ONLY", inviteLinkEnabled: true, requireJoinApproval: false,
+        lastMessagePreview: "Group created", lastSenderName: String(myProfile?.displayName || "Owner").slice(0, 100), lastMessageAtMs: now, createdAtMs: now, updatedAt: serverTimestamp(),
+      });
+      await setDoc(doc(db, "groups", gRef.id, "members", currentUser.uid), { userId: currentUser.uid, displayName: String(myProfile?.displayName || "Owner").slice(0, 100), photoUrl: "", role: "OWNER", status: "ACTIVE", muted: false, restricted: false, joinedAtMs: now });
+      for (const p of picked) {
+        await setDoc(doc(db, "groups", gRef.id, "members", p.uid), { userId: p.uid, displayName: String(p.name || "User").slice(0, 100), photoUrl: "", role: "MEMBER", status: "ACTIVE", muted: false, restricted: false, joinedAtMs: now });
+      }
+      $("modal-bg").classList.add("hidden");
+      setTab("groups");
+      openChat({ kind: "group", id: gRef.id, title: name, sub: `${memberIds.length} members` });
+      toast("Group created!", "success");
+    } catch (err) {
+      recordPermError("newGroup", "Create Group", err);
+      toast(humanPermError("Create Group", err), "error");
     }
-    $("modal-bg").classList.add("hidden");
-    setTab("groups");
-    openChat({ kind: "group", id: gRef.id, title: name, sub: `${memberIds.length} members` });
   };
 }
 
