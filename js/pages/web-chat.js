@@ -438,7 +438,7 @@ function renderMessages(msgs) {
       body = `📍 <a href="${esc(m.mediaUrl)}" target="_blank" rel="noopener">${esc(m.text || "Open Live Location")}</a>`;
     }
     const senderLabel = activeChat?.kind === "group" && !isMine ? `<div class="bubble-sender">${esc(m.senderName || "Member")}</div>` : "";
-    const reacts = m.reactions && Object.keys(m.reactions).length ? `<div style="font-size:12px;margin-top:2px">${Object.values(m.reactions).join(" ")}</div>` : "";
+    const reacts = m.reactions && Object.keys(m.reactions).length ? `<div style="font-size:12px;margin-top:2px">${Object.values(m.reactions).map((v) => esc(v)).join(" ")}</div>` : "";
     const groupActions = activeChat?.kind === "group" && !m.deletedForEveryone
       ? `<span class="react-bar"><button data-react="👍" data-mid="${esc(m.id)}">👍</button><button data-react="❤️" data-mid="${esc(m.id)}">❤️</button>${isMine ? `<button data-del="${esc(m.id)}" title="Delete">🗑️</button>` : ""}</span>`
       : "";
