@@ -3,36 +3,129 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Walkie-Talkie Control Room — CodeBihin Owner</title>
+  <title>Walkie-Talkie — CodeBihin Control Room</title>
   <link rel="icon" href="assets/logo.svg" />
   <link rel="stylesheet" href="css/styles.css" />
   <style>
+    .wk-console {
+      background: linear-gradient(135deg, #061f22 0%, #0a3438 60%, #0f474c 100%);
+      color: #e6f6f6;
+      border-radius: 18px;
+      padding: 18px;
+      border: 1px solid rgba(25, 181, 175, 0.28);
+      box-shadow: 0 20px 50px rgba(6, 31, 34, 0.22);
+      margin-bottom: 16px;
+    }
+    .wk-telemetry-top {
+      display: flex; justify-content: space-between; align-items: center;
+      flex-wrap: wrap; gap: 12px; margin-bottom: 14px;
+    }
+    .wk-status-chip {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 6px 14px; border-radius: 999px; font-size: 12px; font-weight: 800;
+      letter-spacing: 0.05em; background: rgba(16, 185, 129, 0.16);
+      color: #6ee7b7; border: 1px solid rgba(110, 231, 183, 0.35);
+    }
+    .wk-status-chip .dot { width: 9px; height: 9px; border-radius: 999px; background: #10b981; }
+    .wk-status-chip.live {
+      background: #dc2626; color: #fff; border-color: #fca5a5;
+      animation: cbPulseRed 1.25s infinite;
+    }
+    .wk-status-chip.live .dot { background: #fff; }
+    .wk-metrics {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px;
+    }
+    .wk-metric {
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 12px; padding: 10px 12px;
+    }
+    .wk-metric .lbl { font-size: 10px; text-transform: uppercase; letter-spacing: 0.07em; color: #8ec5c3; font-weight: 700; }
+    .wk-metric .val { font-size: 22px; font-weight: 800; color: #fff; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin-top: 2px; }
+    .wk-metric.alert { background: rgba(220, 38, 38, 0.28); border-color: rgba(252, 165, 165, 0.55); }
+
+    .live-banner {
+      display: none; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+      padding: 12px 16px; border-radius: 12px; background: #dc2626; color: #fff;
+      font-weight: 800; margin-bottom: 14px; animation: cbPulseRed 1.4s infinite;
+    }
+    .live-banner.show { display: flex; }
+
     .wk-grid { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 18px; align-items: start; }
+    .wk-ptt-card {
+      background: linear-gradient(180deg, #072629 0%, #0b393d 100%);
+      color: #e6f6f6; border: 1px solid rgba(25, 181, 175, 0.3);
+      border-radius: 16px; padding: 18px; text-align: center;
+      box-shadow: 0 14px 34px rgba(6, 31, 34, 0.18);
+    }
+    .wk-ptt-card label { color: #99f6e4; font-size: 11.5px; font-weight: 700; }
+    .wk-ptt-card .input {
+      background: rgba(255, 255, 255, 0.08); color: #fff;
+      border-color: rgba(255, 255, 255, 0.2);
+    }
+    .wk-ptt-card .input option { background: #0b393d; color: #fff; }
     .ptt-btn {
-      width: 150px; height: 150px; border-radius: 999px; border: none; cursor: pointer;
-      background: radial-gradient(circle at 35% 30%, #19b5af, #0b4447);
-      color: #fff; font-weight: 800; font-size: 14px; display: flex; flex-direction: column;
-      align-items: center; justify-content: center; gap: 6px; margin: 12px auto;
-      box-shadow: 0 16px 36px rgba(11,68,71,0.28); transition: transform 0.12s, background 0.15s;
+      width: 158px; height: 158px; border-radius: 999px; border: 3px solid rgba(153, 246, 228, 0.45);
+      cursor: pointer;
+      background: radial-gradient(circle at 35% 30%, #19b5af, #08393c);
+      color: #fff; font-weight: 800; font-size: 13.5px; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 6px; margin: 14px auto;
+      box-shadow: 0 0 0 8px rgba(25, 181, 175, 0.14), 0 16px 36px rgba(0, 0, 0, 0.36);
+      transition: transform 0.12s, background 0.15s;
     }
     .ptt-btn:active, .ptt-btn.live {
       transform: scale(0.95);
+      border-color: #fecaca;
       background: radial-gradient(circle at 35% 30%, #ef4444, #991b1b);
-      box-shadow: 0 0 0 10px rgba(239,68,68,0.18), 0 16px 36px rgba(153,27,27,0.35);
+      box-shadow: 0 0 0 14px rgba(239, 68, 68, 0.24), 0 16px 40px rgba(153, 27, 27, 0.45);
     }
-    .live-banner {
-      display: none; align-items: center; gap: 10px; padding: 12px 16px; border-radius: 12px;
-      background: #dc2626; color: #fff; font-weight: 800; margin-bottom: 14px;
+
+    .now-playing-bar {
+      display: none; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+      background: linear-gradient(135deg, #0b4447, #0f766e);
+      color: #fff; border-radius: 12px; padding: 10px 14px; margin-bottom: 12px;
+      font-size: 12.5px;
     }
-    .live-banner.show { display: flex; }
+    .now-playing-bar.show { display: flex; }
+
+    .radar-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+      gap: 10px; margin-top: 10px;
+    }
+    .radar-node {
+      border: 1px solid #cbd5e1; border-radius: 12px; padding: 10px 12px;
+      background: #f8fafc; display: flex; flex-direction: column; gap: 6px;
+    }
+    .radar-node.online { border-color: #5eead4; background: #f0fdfa; }
+    .radar-node.speaking {
+      border-color: #ef4444; background: #fef2f2;
+      box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.18);
+      animation: cbPulseRed 1.3s infinite;
+    }
+    .eq-bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; margin-left: 4px; }
+    .eq-bars i { width: 3px; background: #dc2626; border-radius: 2px; animation: eqBounce 0.6s infinite alternate; }
+    .eq-bars i:nth-child(2) { animation-delay: 0.2s; }
+    .eq-bars i:nth-child(3) { animation-delay: 0.35s; }
+    @keyframes eqBounce { from { height: 4px; } to { height: 12px; } }
+
     .clip-row {
-      display: flex; align-items: center; justify-content: space-between; gap: 12px;
-      padding: 12px 0; border-bottom: 1px solid var(--border-soft); flex-wrap: wrap;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 12px 10px; border-radius: 12px; border-bottom: 1px solid var(--border-soft);
+      flex-wrap: wrap; transition: background 0.15s;
     }
+    .clip-row:hover { background: #f8fafc; }
+    .clip-row.playing { background: #e6f8f7; border-left: 4px solid #0d9488; }
+    .clip-row.unread { background: #fffbeb; }
     .tab-pills { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
     .tab-pill { border: 1px solid var(--border); background: #fff; border-radius: 999px; padding: 6px 12px; font-size: 12px; font-weight: 700; cursor: pointer; color: var(--text-secondary); }
     .tab-pill.active { background: #0b4447; border-color: #0b4447; color: #fff; }
-    @media (max-width: 960px) { .wk-grid { grid-template-columns: 1fr; } }
+    .wk-ghost-btn {
+      background: rgba(255, 255, 255, 0.1); color: #e6f6f6;
+      border: 1px solid rgba(255, 255, 255, 0.22); border-radius: 10px;
+      padding: 7px 12px; font-size: 12px; font-weight: 700; cursor: pointer;
+    }
+    .wk-ghost-btn:hover { background: rgba(255, 255, 255, 0.18); }
+    @media (max-width: 980px) { .wk-grid { grid-template-columns: 1fr; } }
   </style>
 </head>
 <body>
@@ -42,29 +135,60 @@
       <header class="topbar" id="topbar"></header>
       <main class="content">
         <div id="live-speaker-banner" class="live-banner">
-          <span>🔴</span>
-          <span id="live-speaker-text">Someone is speaking…</span>
+          <div style="display:flex;align-items:center;gap:8px">
+            <span>🔴</span>
+            <span id="live-speaker-text">Someone is speaking…</span>
+          </div>
+          <button type="button" class="wk-ghost-btn" id="btn-reply-live-speaker" style="background:rgba(255,255,255,0.22);border-color:#fff">Reply Live →</button>
         </div>
 
-        <div class="card" style="margin-bottom:16px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
-          <div>
-            <h2 style="margin:0;font-size:17px">Walkie-Talkie Live Push-to-Talk Control Room</h2>
-            <div style="font-size:12px;color:var(--text-secondary)">
-              Monitor every user voice transmission in real time, see who is speaking, ping users, and push-to-talk back live.
+        <!-- Tactical Control Room Telemetry Header -->
+        <section class="wk-console">
+          <div class="wk-telemetry-top">
+            <div>
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                <h2 style="margin:0;font-size:18px;color:#fff">CodeBihin Control Room — Live Voice Dispatch</h2>
+                <span id="wk-system-pill" class="wk-status-chip"><span class="dot"></span><span id="wk-system-label">STANDBY</span></span>
+              </div>
+              <div style="font-size:12px;color:#8ec5c3;margin-top:4px" id="wk-sync-status">
+                Supabase Realtime Sync: Connecting… • Sequential hard-logic auto-play queue ready
+              </div>
+            </div>
+            <div class="btn-group">
+              <button id="btn-unlock-audio" class="btn btn-primary btn-sm">🔊 Enable Auto-Play &amp; Chime</button>
+              <button id="btn-refresh-wk" class="wk-ghost-btn">↻ Sync Now</button>
             </div>
           </div>
-          <div class="btn-group">
-            <button id="btn-unlock-audio" class="btn btn-primary btn-sm">🔊 Enable Auto-Play Audio</button>
-            <button id="btn-refresh-wk" class="btn btn-sm">🔄 Refresh</button>
+
+          <div class="wk-metrics">
+            <div class="wk-metric" id="metric-speakers-box">
+              <div class="lbl">Active Speakers</div>
+              <div class="val" id="metric-speakers">0</div>
+            </div>
+            <div class="wk-metric">
+              <div class="lbl">Queued Auto-Play</div>
+              <div class="val" id="metric-queue">0</div>
+            </div>
+            <div class="wk-metric">
+              <div class="lbl">Active / Recent Nodes</div>
+              <div class="val" id="metric-nodes">0</div>
+            </div>
+            <div class="wk-metric">
+              <div class="lbl">Voice Transmissions</div>
+              <div class="val" id="metric-clips">0</div>
+            </div>
           </div>
-        </div>
+        </section>
 
         <div class="wk-grid">
           <!-- Owner PTT Transmitter -->
-          <div class="card" style="text-align:center">
-            <h3 style="margin:0 0 10px;font-size:15px">Owner Push-to-Talk</h3>
+          <div class="wk-ptt-card" id="ptt-panel">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+              <h3 style="margin:0;font-size:15px;color:#fff">Owner Push-to-Talk</h3>
+              <span style="font-size:10px;font-weight:700;color:#6ee7b7;background:rgba(16,185,129,0.16);padding:3px 8px;border-radius:999px">MIC READY</span>
+            </div>
             <div class="form-field" style="text-align:left">
-              <label>Who should hear you?</label>
+              <label>Transmit Target (Who hears you)</label>
               <select id="wk-target-type" class="input">
                 <option value="ALL">All Users (Broadcast)</option>
                 <option value="ROOM">Control Room Channel</option>
@@ -75,33 +199,64 @@
               <label>Select User</label>
               <select id="wk-target-user" class="input"></select>
             </div>
-            <button id="btn-ptt" class="ptt-btn" type="button">
-              <span style="font-size:32px" id="ptt-icon">🎙️</span>
+            <button id="btn-ptt" class="ptt-btn" type="button" title="Click to start/stop transmitting (or hold Space)">
+              <span style="font-size:34px" id="ptt-icon">🎙️</span>
               <span id="ptt-label">TAP TO SPEAK</span>
-              <span id="ptt-timer" style="font-size:11px;opacity:0.85"></span>
+              <span id="ptt-timer" style="font-size:11.5px;opacity:0.9;font-family:ui-monospace,monospace"></span>
             </button>
-            <div id="ptt-status" style="font-size:12px;color:var(--text-secondary);min-height:18px;margin-bottom:10px">Ready</div>
-            <button id="btn-ping-user" class="btn btn-sm" style="width:100%">🔔 Send "Connect" Notification Alert</button>
-            <div style="font-size:11px;color:#92400e;background:#fffbeb;border-radius:10px;padding:8px;margin-top:12px;text-align:left">
-              <strong>Security Notice:</strong> Authorized Owner monitoring is active for all Walkie-Talkie channels (not end-to-end encrypted; audio transmitted over HTTPS).
+            <div id="ptt-status" style="font-size:12px;color:#99f6e4;min-height:20px;margin-bottom:10px">Ready to transmit</div>
+            <button id="btn-ping-user" class="wk-ghost-btn" style="width:100%">🔔 Send "Connect" Alert Ping</button>
+            <div style="font-size:10.5px;color:#94a3b8;margin-top:8px">Tip: Press <strong>Space</strong> to toggle mic when not typing.</div>
+            <div style="font-size:11px;color:#fef3c7;background:rgba(180,83,9,0.22);border:1px solid rgba(251,191,36,0.35);border-radius:10px;padding:9px;margin-top:12px;text-align:left">
+              <strong>Security Notice:</strong> Authorized Owner monitoring is active for all Walkie-Talkie channels (audio is transmitted over HTTPS; <em>not</em> end-to-end encrypted).
             </div>
           </div>
 
-          <!-- Live Feed & Active Users -->
-          <div class="card">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px">
-              <h3 style="margin:0;font-size:15px">All Voice Transmissions (<span id="wk-count">0</span>)</h3>
-              <label style="font-size:12px;display:flex;align-items:center;gap:6px;cursor:pointer">
-                <input type="checkbox" id="wk-autoplay" checked /> Auto-play incoming
-              </label>
+          <!-- Radar + Sequential Audio Queue + Feed -->
+          <div style="display:flex;flex-direction:column;gap:16px;min-width:0">
+            <!-- Nodes Radar -->
+            <div class="card">
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+                <h3 style="margin:0;font-size:15px">Standby &amp; Speaking Nodes Radar</h3>
+                <span style="font-size:11.5px;color:#64748b">Live presence from <code>walkie_status</code></span>
+              </div>
+              <div id="wk-radar-grid" class="radar-grid">
+                <div style="color:#64748b;font-size:12.5px">Scanning nodes…</div>
+              </div>
             </div>
-            <div class="tab-pills">
-              <button class="tab-pill active" data-f="ALL">All (Owner Monitor)</button>
-              <button class="tab-pill" data-f="OWNER">To Owner</button>
-              <button class="tab-pill" data-f="ROOM">Control Room</button>
-              <button class="tab-pill" data-f="DIRECT">Direct User↔User</button>
+
+            <!-- Voice Transmissions & Sequential Queue -->
+            <div class="card">
+              <div id="now-playing-bar" class="now-playing-bar">
+                <div>
+                  <strong id="np-title">▶ Now Playing…</strong>
+                  <div style="font-size:11px;opacity:0.88" id="np-sub"></div>
+                </div>
+                <div class="btn-group">
+                  <button type="button" class="wk-ghost-btn" id="btn-skip-queue">Skip ⏭</button>
+                  <button type="button" class="wk-ghost-btn" id="btn-clear-queue">Clear Queue</button>
+                </div>
+              </div>
+
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px">
+                <h3 style="margin:0;font-size:15px">Voice Transmissions (<span id="wk-count">0</span>)</h3>
+                <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+                  <label style="font-size:12px;display:flex;align-items:center;gap:6px;cursor:pointer">
+                    <input type="checkbox" id="wk-chime" checked /> Radio chime
+                  </label>
+                  <label style="font-size:12px;display:flex;align-items:center;gap:6px;cursor:pointer">
+                    <input type="checkbox" id="wk-autoplay" checked /> Sequential auto-play
+                  </label>
+                </div>
+              </div>
+              <div class="tab-pills">
+                <button class="tab-pill active" data-f="ALL">All (Owner Monitor)</button>
+                <button class="tab-pill" data-f="OWNER">To Owner</button>
+                <button class="tab-pill" data-f="ROOM">Control Room</button>
+                <button class="tab-pill" data-f="DIRECT">Direct User↔User</button>
+              </div>
+              <div id="wk-clips-list" style="font-size:13px;color:var(--text-secondary)">Loading transmissions…</div>
             </div>
-            <div id="wk-clips-list" style="font-size:13px;color:var(--text-secondary)">Loading transmissions…</div>
           </div>
         </div>
       </main>

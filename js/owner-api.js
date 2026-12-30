@@ -1,4 +1,13 @@
+import { initializeApp, getApps } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import {
+  getAuth,
+  createUserWithEmailAndPassword,
+  sendEmailVerification,
+  signOut,
+  deleteUser,
+} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import {
+  getFirestore,
   collection,
   doc,
   getDoc,
@@ -15,6 +24,7 @@ import {
   Timestamp,
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { db, auth, writeAuditLog } from "./auth-guard.js";
+import { FIREBASE_CONFIG } from "./firebase-config.js";
 
 function sortedPairId(uidA, uidB) {
   return [String(uidA), String(uidB)].sort().join("_");
@@ -780,4 +790,206 @@ export async function dispatchDueScheduledNotifications() {
     }
   }
   return dispatched;
+}
+
+function normalizePhoneOptional(rawPhone) {
+  const raw = String(rawPhone || "").trim();
+  if (!raw) return null;
+  const cleaned = raw.replace(/[^\d+]/g, "");
+  const e164 = cleaned.startsWith("+") ? cleaned : `+91${cleaned.replace(/^0+/, "")}`;
+  if (!/^\+[1-9]\d{6,14}$/.test(e164)) {
+    throw new Error("Enter a valid mobile number (e.g. +919412345678 or 9412345678).");
+  }
+  const digits = e164.slice(1);
+  const national = digits.startsWith("91") && digits.length === 12 ? digits.slice(2) : digits.slice(-10);
+  return {
+    e164,
+    digits,
+    national,
+    phoneE164Masked: `${e164.slice(0, 3)}••••${e164.slice(-3)}`,
+    phonePacket: national.slice(0, 2) || "00",
+  };
+}
+
+/**
+ * Owner Add User (100% free Spark mode, website-only, zero APK changes).
+ * Uses a secondary Firebase App instance so the Owner stays signed in.
+ * Rejects duplicate emails & duplicate mobile numbers, creates users/{uid}
+ * via isSelf(uid) rules, then promotes to APPROVED via Owner privileges.
+ */
+export async function createOwnerVerifiedUser({
+  displayName,
+  email,
+  password,
+  phoneNumber = "",
+  sendVerificationEmail = true,
+  existingUsers = [],
+}) {
+  const owner = auth.currentUser;
+  if (!owner) throw new Error("Owner session expired. Please sign in again.");
+
+  const cleanName = String(displayName || "").trim();
+  if (cleanName.length < 2 || cleanName.length > 80) {
+    throw new Error("Full name must be between 2 and 80 characters.");
+  }
+  const cleanEmail = String(email || "").trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    throw new Error("Enter a valid email address.");
+  }
+  const cleanPassword = String(password || "");
+  if (cleanPassword.length < 6) {
+    throw new Error("Password must be at least 6 characters.");
+  }
+  const phoneInfo = normalizePhoneOptional(phoneNumber);
+
+  // 1) Duplicate checks against known users + live Firestore email query
+  const dupEmailLocal = existingUsers.find((u) => String(u.email || "").trim().toLowerCase() === cleanEmail);
+  if (dupEmailLocal) {
+    throw new Error(`Duplicate email: ${cleanEmail} is already registered (${dupEmailLocal.displayName || dupEmailLocal.uid}).`);
+  }
+  const dupEmailSnap = await getDocs(query(collection(db, "users"), where("email", "==", cleanEmail)));
+  if (!dupEmailSnap.empty) {
+    throw new Error(`Duplicate email: ${cleanEmail} is already registered in CodeBihin.`);
+  }
+  if (phoneInfo) {
+    const dupPhone = existingUsers.find((u) => {
+      const existingDigits = String(u.phone || "").replace(/\D/g, "");
+      if (!existingDigits) return false;
+      const existingNational = existingDigits.startsWith("91") && existingDigits.length === 12
+        ? existingDigits.slice(2)
+        : existingDigits.slice(-10);
+      return existingDigits === phoneInfo.digits || (phoneInfo.national.length === 10 && existingNational === phoneInfo.national);
+    });
+    if (dupPhone) {
+      throw new Error(`Duplicate mobile number: ${phoneInfo.e164} is already assigned to ${dupPhone.displayName || dupPhone.email || dupPhone.uid}.`);
+    }
+  }
+
+  // 2) Respect systemSettings/global (rules block self-create if registrationEnabled == false)
+  let expectedStatus = "PENDING_APPROVAL";
+  try {
+    const sysSnap = await getDoc(doc(db, "systemSettings", "global"));
+    if (sysSnap.exists()) {
+      const sys = sysSnap.data();
+      if (sys.registrationEnabled === false) {
+        throw new Error("Registration Availability is currently OFF in System Settings. Temporarily enable it to add a user.");
+      }
+      expectedStatus = sys.requireApproval === false ? "APPROVED" : "PENDING_APPROVAL";
+    }
+  } catch (e) {
+    if (String(e.message || "").includes("Registration Availability")) throw e;
+  }
+
+  // 3) Secondary Firebase App (keeps Owner authenticated in primary app)
+  const secondaryName = "cb-owner-create-user";
+  const secondaryApp = getApps().find((a) => a.name === secondaryName) || initializeApp(FIREBASE_CONFIG, secondaryName);
+  const secondaryAuth = getAuth(secondaryApp);
+  const secondaryDb = getFirestore(secondaryApp);
+
+  let cred = null;
+  let profileCreated = false;
+  let verificationEmailSent = false;
+  try {
+    try {
+      cred = await createUserWithEmailAndPassword(secondaryAuth, cleanEmail, cleanPassword);
+    } catch (authErr) {
+      if (authErr?.code === "auth/email-already-in-use") {
+        throw new Error(`Duplicate email: ${cleanEmail} already exists in Firebase Authentication.`);
+      }
+      if (authErr?.code === "auth/weak-password") {
+        throw new Error("Password is too weak. Use at least 6 characters.");
+      }
+      if (authErr?.code === "auth/invalid-email") {
+        throw new Error("Enter a valid email address.");
+      }
+      throw authErr;
+    }
+
+    const newUid = cred.user.uid;
+    const selfDoc = {
+      uid: newUid,
+      displayName: cleanName,
+      email: cleanEmail,
+      emailVerified: false,
+      phoneVerified: false,
+      accountStatus: expectedStatus,
+      online: false,
+      lastSeenMs: Date.now(),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (phoneInfo) {
+      selfDoc.phoneE164Masked = phoneInfo.phoneE164Masked;
+      selfDoc.phonePacket = phoneInfo.phonePacket;
+    }
+
+    // Create users/{newUid} via secondary user (satisfies isSelf(uid) create rule)
+    await setDoc(doc(secondaryDb, "users", newUid), selfDoc);
+    profileCreated = true;
+
+    // Immediately approve & store full mobile number via primary Owner privileges
+    const ownerUpdates = {
+      accountStatus: "APPROVED",
+      displayName: cleanName,
+      approvedByUid: owner.uid,
+      approvedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (phoneInfo) {
+      ownerUpdates.phone = phoneInfo.e164;
+      ownerUpdates.phoneE164Masked = phoneInfo.phoneE164Masked;
+      ownerUpdates.phonePacket = phoneInfo.phonePacket;
+    }
+
+    const batch = writeBatch(db);
+    batch.update(doc(db, "users", newUid), ownerUpdates);
+    batch.set(
+      doc(db, "publicProfiles", newUid),
+      {
+        uid: newUid,
+        displayName: cleanName,
+        accountStatus: "APPROVED",
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    await batch.commit();
+
+    if (sendVerificationEmail) {
+      try {
+        await sendEmailVerification(cred.user);
+        verificationEmailSent = true;
+      } catch (verErr) {
+        console.warn("Verification email skipped:", verErr?.message);
+      }
+    }
+
+    await writeAuditLog({
+      action: "OWNER_ADDED_USER",
+      targetUid: newUid,
+      reason: `Owner added & approved ${cleanEmail}`,
+      metadata: {
+        email: cleanEmail,
+        displayName: cleanName,
+        phoneAdded: Boolean(phoneInfo),
+        verificationEmailSent,
+      },
+    });
+
+    return {
+      uid: newUid,
+      email: cleanEmail,
+      displayName: cleanName,
+      phone: phoneInfo?.e164 || "",
+      verificationEmailSent,
+    };
+  } catch (err) {
+    if (cred?.user && !profileCreated) {
+      try { await deleteUser(cred.user); } catch {}
+    }
+    throw err;
+  } finally {
+    try { await signOut(secondaryAuth); } catch {}
+  }
 }

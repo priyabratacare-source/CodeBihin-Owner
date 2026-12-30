@@ -3,9 +3,38 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>User Management — CodeBihin Owner</title>
+  <title>User Management — CodeBihin Control Room</title>
   <link rel="icon" href="assets/logo.svg" />
   <link rel="stylesheet" href="css/styles.css" />
+  <style>
+    .phone-chip {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 9px; border-radius: 999px;
+      background: #e6f8f7; color: #0b4447;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px; font-weight: 700; white-space: nowrap;
+      border: 1px solid #99f6e4;
+    }
+    .phone-copy-btn {
+      border: none; background: rgba(11, 68, 71, 0.1); color: #0b4447;
+      border-radius: 6px; padding: 2px 5px; font-size: 10px; font-weight: 700;
+      cursor: pointer; line-height: 1.2;
+    }
+    .phone-copy-btn:hover { background: rgba(11, 68, 71, 0.2); }
+    .user-summary-strip {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 12px; margin-bottom: 16px;
+    }
+    .usr-stat {
+      background: linear-gradient(135deg, #072b2e 0%, #0b4447 100%);
+      color: #e6f2f2; border-radius: 14px; padding: 12px 14px;
+      border: 1px solid rgba(25, 181, 175, 0.25);
+    }
+    .usr-stat .lbl { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em; color: #8ec5c3; font-weight: 700; }
+    .usr-stat .val { font-size: 22px; font-weight: 800; color: #fff; margin-top: 2px; }
+    .pw-row { display: flex; gap: 8px; align-items: center; }
+    .pw-row .input { flex: 1; }
+  </style>
 </head>
 <body>
   <div class="app-shell">
@@ -13,21 +42,35 @@
     <div class="main-area">
       <header class="topbar" id="topbar"></header>
       <main class="content">
+        <div class="user-summary-strip">
+          <div class="usr-stat"><div class="lbl">Total Users</div><div class="val" id="us-total">—</div></div>
+          <div class="usr-stat"><div class="lbl">Approved</div><div class="val" id="us-approved">—</div></div>
+          <div class="usr-stat"><div class="lbl">Mobile Numbers On File</div><div class="val" id="us-phones">—</div></div>
+          <div class="usr-stat"><div class="lbl">Pending / Restricted</div><div class="val" id="us-restricted">—</div></div>
+        </div>
+
         <div class="card">
-          <div class="toolbar">
-            <input id="search-input" class="input" placeholder="Search by name, email, phone, or UID…" style="max-width:340px" />
-            <select id="status-filter">
-              <option value="ALL">All Statuses</option>
-              <option value="APPROVED">Approved</option>
-              <option value="PENDING_APPROVAL">Pending Approval</option>
-              <option value="BLOCKED">Blocked</option>
-              <option value="SUSPENDED">Suspended</option>
-              <option value="REJECTED">Rejected</option>
-            </select>
+          <div class="toolbar" style="justify-content:space-between;flex-wrap:wrap;gap:10px">
+            <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;flex:1;min-width:260px">
+              <input id="search-input" class="input" placeholder="Search by name, email, mobile number, or UID…" style="max-width:340px" />
+              <select id="status-filter">
+                <option value="ALL">All Statuses</option>
+                <option value="APPROVED">Approved</option>
+                <option value="PENDING_APPROVAL">Pending Approval</option>
+                <option value="BLOCKED">Blocked</option>
+                <option value="SUSPENDED">Suspended</option>
+                <option value="REJECTED">Rejected</option>
+              </select>
+              <span id="users-count-label" style="font-size:12px;color:#64748b;font-weight:600"></span>
+            </div>
+            <div class="btn-group">
+              <button class="btn btn-sm" id="btn-refresh-users">↻ Refresh</button>
+              <button class="btn btn-primary btn-sm" id="btn-open-add-user">＋ Add User</button>
+            </div>
           </div>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>User</th><th>Email</th><th>Mobile</th><th>Status</th><th>Joined</th><th>Actions</th></tr></thead>
+              <thead><tr><th>User</th><th>Email</th><th>Mobile Number</th><th>Status</th><th>Joined</th><th>Actions</th></tr></thead>
               <tbody id="users-tbody"><tr><td colspan="6" class="empty-state">Loading…</td></tr></tbody>
             </table>
           </div>
@@ -36,17 +79,65 @@
     </div>
   </div>
 
+  <!-- Add User Modal (Website-Only Owner Provisioning, Free Spark Mode) -->
+  <div class="modal-backdrop" id="add-user-modal">
+    <div class="modal" role="dialog" aria-modal="true" style="max-width:500px;max-height:90vh;overflow-y:auto">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <h3 style="margin:0">Add Verified User</h3>
+        <button type="button" class="btn btn-sm" id="au-close-x">✕</button>
+      </div>
+      <div style="font-size:12px;color:#475569;background:#f0fdfa;border:1px solid #99f6e4;border-radius:10px;padding:9px 11px;margin-bottom:14px">
+        Creates a new CodeBihin account directly with <strong>APPROVED</strong> status (no duplicates allowed) and keeps you signed in as Owner. No APK update required.
+      </div>
+      <form id="add-user-form" novalidate>
+        <div class="form-field">
+          <label for="au-name">Full Name *</label>
+          <input id="au-name" class="input" maxlength="80" placeholder="e.g. Rahul Sharma" required />
+        </div>
+        <div class="form-field">
+          <label for="au-email">Email Address *</label>
+          <input id="au-email" class="input" type="email" autocomplete="off" placeholder="user@example.com" required />
+        </div>
+        <div class="form-field">
+          <label for="au-password">Password * (min 6 characters)</label>
+          <div class="pw-row">
+            <input id="au-password" class="input" type="password" autocomplete="new-password" placeholder="Enter initial password" required />
+            <button type="button" class="btn btn-sm" id="au-toggle-pw" title="Show / hide password">Show</button>
+            <button type="button" class="btn btn-sm" id="au-gen-pw" title="Generate strong password">Gen</button>
+          </div>
+        </div>
+        <div class="form-field">
+          <label for="au-phone">Mobile Number (optional, no duplicates)</label>
+          <input id="au-phone" class="input" maxlength="20" placeholder="e.g. +919412345678 or 9412345678" />
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:#334155;margin:10px 0 12px;cursor:pointer">
+          <input type="checkbox" id="au-send-verify" checked />
+          Send Firebase email verification link to the user
+        </label>
+        <div style="font-size:11px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:8px 10px;margin-bottom:12px">
+          <strong>Honest Note:</strong> Because CodeBihin runs on the free Firebase Spark tier without a paid Admin SDK backend, Firebase creates the Auth user with <code>email_verified = false</code> until the user clicks their verification email link. The account is immediately marked <strong>APPROVED</strong> by the Owner in Firestore.
+        </div>
+        <div id="au-error" style="display:none;color:#dc2626;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:8px 10px;font-size:12px;margin-bottom:12px"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn" id="au-cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="au-submit">Create &amp; Approve User</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- User Profile & Chats Modal -->
   <div class="modal-backdrop" id="profile-modal">
-    <div class="modal" role="dialog" aria-modal="true" style="max-width:680px;max-height:90vh;overflow-y:auto">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:8px">
+    <div class="modal" role="dialog" aria-modal="true" style="max-width:700px;max-height:90vh;overflow-y:auto">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:8px;flex-wrap:wrap">
         <h3 id="pm-title" style="margin:0">User Profile</h3>
         <div class="btn-group">
           <button type="button" class="btn btn-primary btn-sm" id="pm-tab-profile">Profile Details</button>
           <button type="button" class="btn btn-sm" id="pm-tab-chats">User Chats</button>
+          <a id="pm-walkie-link" class="btn btn-sm" href="walkie.html">🎙️ Walkie-Talkie</a>
         </div>
       </div>
-      <div id="pm-meta" style="font-size:12px;color:#64748b;margin-bottom:14px"></div>
+      <div id="pm-meta" style="font-size:12px;color:#475569;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;margin-bottom:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between"></div>
 
       <div id="pm-panel-profile">
         <div class="form-field">

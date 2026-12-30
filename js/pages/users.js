@@ -8,11 +8,29 @@ import {
   forceLogoutUser,
   updateUserProfileOwner,
   deleteUserAccount,
+  createOwnerVerifiedUser,
 } from "../owner-api.js";
 import { renderShell, escapeHtml, formatDate, showToast, confirmDialog } from "../layout.js";
 
 let allUsers = [];
 let editingUser = null;
+
+// Hard-lock visible Control Room sidebar immediately before async auth finishes
+renderShell("User Management", sessionStorage.getItem("cb_owner_email") || "Verifying owner…", { skipBadges: true });
+
+function copyText(text, label = "Copied") {
+  if (!text) return;
+  navigator.clipboard?.writeText(text)
+    .then(() => showToast(`${label}: ${text}`, "success"))
+    .catch(() => showToast("Copy failed — select manually.", "error"));
+}
+
+function generatePassword() {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#";
+  const arr = new Uint32Array(12);
+  crypto.getRandomValues(arr);
+  return Array.from(arr, (n) => chars[n % chars.length]).join("");
+}
 
 function switchTab(tab) {
   const isProfile = tab === "profile";
@@ -91,8 +109,23 @@ async function loadConversationMessages(convId, selectedUid, peerName) {
 function openProfileModal(u, initialTab = "profile") {
   editingUser = u;
   const st = u.accountStatus || "PENDING_APPROVAL";
+  const displayPhone = u.phone || u.phoneE164Masked || "";
   document.getElementById("pm-title").textContent = `${u.displayName || "User"}`;
-  document.getElementById("pm-meta").textContent = `UID: ${u.uid} • Email: ${u.email || "—"} • Mobile: ${u.phone || u.phoneE164Masked || "—"}`;
+  document.getElementById("pm-walkie-link").href = `walkie.html?user=${encodeURIComponent(u.uid)}`;
+  document.getElementById("pm-meta").innerHTML = `
+    <div>
+      <div><strong>UID:</strong> <code style="font-size:11px">${escapeHtml(u.uid)}</code></div>
+      <div><strong>Email:</strong> ${escapeHtml(u.email || "—")}</div>
+    </div>
+    <div>
+      ${displayPhone
+        ? `<span class="phone-chip">📱 ${escapeHtml(displayPhone)} <button type="button" class="phone-copy-btn" id="pm-copy-phone">Copy</button></span>`
+        : `<span style="color:#94a3b8;font-size:12px">📱 Mobile not added</span>`}
+    </div>
+  `;
+  const copyBtn = document.getElementById("pm-copy-phone");
+  if (copyBtn) copyBtn.onclick = () => copyText(displayPhone, "Mobile copied");
+
   document.getElementById("pm-name").value = u.displayName || "";
   document.getElementById("pm-phone").value = u.phone || "";
   document.getElementById("pm-status").value = st;
@@ -104,6 +137,33 @@ function openProfileModal(u, initialTab = "profile") {
 function closeProfileModal() {
   editingUser = null;
   document.getElementById("profile-modal").classList.remove("open");
+}
+
+function openAddUserModal() {
+  document.getElementById("add-user-form").reset();
+  document.getElementById("au-send-verify").checked = true;
+  document.getElementById("au-password").type = "password";
+  document.getElementById("au-toggle-pw").textContent = "Show";
+  const errEl = document.getElementById("au-error");
+  errEl.style.display = "none";
+  errEl.textContent = "";
+  document.getElementById("add-user-modal").classList.add("open");
+  setTimeout(() => document.getElementById("au-name").focus(), 40);
+}
+
+function closeAddUserModal() {
+  document.getElementById("add-user-modal").classList.remove("open");
+}
+
+function updateStatsStrip() {
+  const total = allUsers.length;
+  const approved = allUsers.filter((u) => u.accountStatus === "APPROVED").length;
+  const phones = allUsers.filter((u) => Boolean(u.phone || u.phoneE164Masked)).length;
+  const restricted = allUsers.filter((u) => ["PENDING_APPROVAL", "BLOCKED", "SUSPENDED", "REJECTED"].includes(u.accountStatus || "PENDING_APPROVAL")).length;
+  document.getElementById("us-total").textContent = String(total);
+  document.getElementById("us-approved").textContent = String(approved);
+  document.getElementById("us-phones").textContent = String(phones);
+  document.getElementById("us-restricted").textContent = String(restricted);
 }
 
 function render() {
@@ -118,6 +178,8 @@ function render() {
     return matchStatus && matchText;
   });
 
+  document.getElementById("users-count-label").textContent = `Showing ${rows.length} of ${allUsers.length}`;
+
   const tbody = document.getElementById("users-tbody");
   if (!rows.length) {
     tbody.innerHTML = `<tr><td colspan="6" class="empty-state">No users match your search.</td></tr>`;
@@ -126,17 +188,22 @@ function render() {
 
   tbody.innerHTML = rows.map((u) => {
     const st = u.accountStatus || "PENDING_APPROVAL";
+    const rawPhone = u.phone || u.phoneE164Masked || "";
+    const phoneCell = rawPhone
+      ? `<span class="phone-chip">📱 ${escapeHtml(rawPhone)} <button type="button" class="phone-copy-btn" data-copy-phone="${escapeHtml(rawPhone)}">Copy</button></span>`
+      : `<span style="color:#94a3b8;font-size:12px">Not added</span>`;
     return `
       <tr>
-        <td style="cursor:pointer" data-edit="${escapeHtml(u.uid)}"><strong style="color:#1565d8">${escapeHtml(u.displayName || "Unnamed")}</strong><div style="font-size:11px;color:#64748b">${escapeHtml(u.uid)}</div></td>
+        <td style="cursor:pointer" data-edit="${escapeHtml(u.uid)}"><strong style="color:#0b4447">${escapeHtml(u.displayName || "Unnamed")}</strong><div style="font-size:11px;color:#64748b;font-family:ui-monospace,monospace">${escapeHtml(u.uid)}</div></td>
         <td>${escapeHtml(u.email)}</td>
-        <td>${escapeHtml(u.phone || u.phoneE164Masked || "—")}</td>
+        <td>${phoneCell}</td>
         <td><span class="status-pill status-${escapeHtml(st)}">${escapeHtml(st)}</span></td>
         <td>${formatDate(u.createdAt)}</td>
         <td>
           <div class="btn-group">
             <button class="btn btn-primary btn-sm" data-edit="${escapeHtml(u.uid)}">Profile</button>
             <button class="btn btn-sm" data-chats="${escapeHtml(u.uid)}">Chats</button>
+            <a class="btn btn-sm" href="walkie.html?user=${encodeURIComponent(u.uid)}" title="Push-to-talk with this user">🎙️</a>
             ${st !== "BLOCKED"
               ? `<button class="btn btn-sm" data-block="${escapeHtml(u.uid)}">Block</button>`
               : `<button class="btn btn-success btn-sm" data-unblock="${escapeHtml(u.uid)}">Unblock</button>`}
@@ -150,6 +217,12 @@ function render() {
     `;
   }).join("");
 
+  tbody.querySelectorAll("[data-copy-phone]").forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      copyText(btn.dataset.copyPhone, "Mobile copied");
+    };
+  });
   tbody.querySelectorAll("[data-edit]").forEach((btn) => {
     btn.onclick = () => {
       const u = allUsers.find((x) => x.uid === btn.dataset.edit);
@@ -206,14 +279,74 @@ async function loadData() {
   const snap = await getDocs(query(collection(db, "users"), limit(250)));
   allUsers = snap.docs.map((d) => ({ uid: d.id, ...d.data() }));
   allUsers.sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+  updateStatsStrip();
   render();
 }
 
 (async () => {
   const user = await requireOwnerSession();
   renderShell("User Management", user.email);
+
+  // Pre-fill ?q= from topbar quick search
+  const initialQ = new URLSearchParams(location.search).get("q");
+  if (initialQ) document.getElementById("search-input").value = initialQ;
+
   document.getElementById("search-input").oninput = render;
   document.getElementById("status-filter").onchange = render;
+  document.getElementById("btn-refresh-users").onclick = loadData;
+  document.getElementById("btn-open-add-user").onclick = openAddUserModal;
+  document.getElementById("au-cancel").onclick = closeAddUserModal;
+  document.getElementById("au-close-x").onclick = closeAddUserModal;
+  document.getElementById("au-toggle-pw").onclick = () => {
+    const pw = document.getElementById("au-password");
+    const isHidden = pw.type === "password";
+    pw.type = isHidden ? "text" : "password";
+    document.getElementById("au-toggle-pw").textContent = isHidden ? "Hide" : "Show";
+  };
+  document.getElementById("au-gen-pw").onclick = () => {
+    const pw = document.getElementById("au-password");
+    pw.value = generatePassword();
+    pw.type = "text";
+    document.getElementById("au-toggle-pw").textContent = "Hide";
+  };
+
+  document.getElementById("add-user-form").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const errEl = document.getElementById("au-error");
+    const submitBtn = document.getElementById("au-submit");
+    errEl.style.display = "none";
+    errEl.textContent = "";
+
+    const displayName = document.getElementById("au-name").value.trim();
+    const email = document.getElementById("au-email").value.trim();
+    const password = document.getElementById("au-password").value;
+    const phoneNumber = document.getElementById("au-phone").value.trim();
+    const sendVerificationEmail = document.getElementById("au-send-verify").checked;
+
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Creating…";
+    try {
+      const created = await createOwnerVerifiedUser({
+        displayName,
+        email,
+        password,
+        phoneNumber,
+        sendVerificationEmail,
+        existingUsers: allUsers,
+      });
+      closeAddUserModal();
+      const extra = created.verificationEmailSent ? " Verification email sent." : "";
+      showToast(`Created & approved ${created.displayName} (${created.email}).${extra}`, "success");
+      await loadData();
+    } catch (e) {
+      errEl.textContent = e.message || "Could not create user.";
+      errEl.style.display = "block";
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = "Create & Approve User";
+    }
+  };
+
   document.getElementById("pm-cancel").onclick = closeProfileModal;
   document.getElementById("pm-chats-close").onclick = closeProfileModal;
   document.getElementById("pm-tab-profile").onclick = () => switchTab("profile");
