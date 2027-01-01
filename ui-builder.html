@@ -3,44 +3,171 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Dynamic Interface Builder (CB-DIB) — CodeBihin Control Room</title>
+  <title>App Screen Builder — CodeBihin Control Room</title>
   <link rel="icon" href="assets/logo.svg" />
   <link rel="stylesheet" href="css/styles.css" />
   <style>
-    .dib-grid { display: grid; grid-template-columns: 240px minmax(0, 1fr) 320px; gap: 18px; align-items: start; }
-    .screen-list { display: flex; flex-direction: column; gap: 8px; }
-    .screen-item { padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: #fff; cursor: pointer; transition: 0.15s; }
+    .steps-bar {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .step-chip {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 10px 14px;
+    }
+    .step-num {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      background: #0b4447;
+      color: #5eead4;
+      font-weight: 800;
+      font-size: 13px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .step-chip strong { display: block; font-size: 12.5px; color: #0f172a; }
+    .step-chip span { font-size: 11px; color: var(--text-secondary); }
+
+    .dib-grid { display: grid; grid-template-columns: 245px minmax(0, 1fr) 316px; gap: 16px; align-items: start; }
+    .screen-list { display: flex; flex-direction: column; gap: 7px; }
+    .screen-item { padding: 10px 12px; border: 1.5px solid var(--border); border-radius: 12px; background: #fff; cursor: pointer; transition: 0.15s; }
+    .screen-item:hover { border-color: #19b5af; background: #f4fdfc; }
     .screen-item.active { border-color: #0b4447; background: #e6f8f7; }
-    .screen-item .name { font-weight: 700; font-size: 13.5px; color: #0f172a; }
-    .screen-item .meta { font-size: 11px; color: var(--text-secondary); display: flex; justify-content: space-between; margin-top: 3px; }
-    .pill-mini { font-size: 10px; font-weight: 800; padding: 2px 7px; border-radius: 999px; text-transform: uppercase; }
+    .screen-item .name { font-weight: 700; font-size: 13px; color: #0f172a; }
+    .screen-item .meta { font-size: 11px; color: var(--text-secondary); display: flex; justify-content: space-between; align-items: center; margin-top: 3px; }
+    .pill-mini { font-size: 9.5px; font-weight: 800; padding: 2px 7px; border-radius: 999px; text-transform: uppercase; }
     .pill-pub { background: #d1fae5; color: #065f46; }
     .pill-draft { background: #fef3c7; color: #92400e; }
     .pill-off { background: #fee2e2; color: #991b1b; }
-    .tab-strip { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
-    .tab-pill { border: 1px solid var(--border); background: #fff; border-radius: 999px; padding: 6px 13px; font-size: 12px; font-weight: 700; cursor: pointer; color: var(--text-secondary); }
+
+    .tpl-grid { display: grid; gap: 6px; margin-top: 8px; }
+    .tpl-btn {
+      width: 100%;
+      text-align: left;
+      padding: 8px 10px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #f8fafc;
+      font-size: 12px;
+      font-weight: 700;
+      color: #0b4447;
+      cursor: pointer;
+      transition: 0.15s;
+    }
+    .tpl-btn:hover { background: #e6f8f7; border-color: #19b5af; }
+
+    .tab-strip { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; border-bottom: 1px solid var(--border-soft); padding-bottom: 10px; }
+    .tab-pill { border: 1px solid var(--border); background: #fff; border-radius: 999px; padding: 6px 14px; font-size: 12px; font-weight: 700; cursor: pointer; color: var(--text-secondary); }
     .tab-pill.active { background: #0b4447; border-color: #0b4447; color: #fff; }
+
+    .quick-setup {
+      background: #f4fdfc;
+      border: 1px solid #99f6e4;
+      border-radius: 14px;
+      padding: 13px;
+      margin-bottom: 14px;
+    }
+    .quick-setup-title { font-size: 12px; font-weight: 800; color: #0b4447; margin-bottom: 8px; text-transform: uppercase; letter-spacing: 0.04em; }
+    .nav-choices { display: flex; gap: 6px; flex-wrap: wrap; }
+    .nav-choice {
+      border: 1.5px solid #cbd5e1;
+      background: #fff;
+      border-radius: 10px;
+      padding: 6px 11px;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: #334155;
+      cursor: pointer;
+    }
+    .nav-choice.active { border-color: #0b4447; background: #0b4447; color: #fff; }
+
     .palette-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 7px; margin-bottom: 14px; }
-    .palette-btn { border: 1px dashed #94a3b8; background: #f8fafc; border-radius: 10px; padding: 7px 8px; font-size: 11.5px; font-weight: 700; color: #0b4447; cursor: grab; text-align: center; }
-    .palette-btn:hover { background: #e6f8f7; border-color: #0b4447; }
-    .canvas-list { display: flex; flex-direction: column; gap: 8px; min-height: 120px; padding: 10px; border: 2px dashed #cbd5e1; border-radius: 14px; background: #f8fafc; }
-    .canvas-card { background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; cursor: grab; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-    .canvas-card.selected { border-color: #19b5af; box-shadow: 0 0 0 3px rgba(25,181,175,0.16); }
-    .canvas-card.dragging { opacity: 0.45; }
-    .canvas-card .ctype { font-size: 10px; font-weight: 800; color: #0b4447; background: #e6f8f7; padding: 2px 6px; border-radius: 6px; text-transform: uppercase; }
-    .field-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px; }
-    .prop-box { margin-top: 14px; padding: 14px; border: 1px solid var(--border); border-radius: 14px; background: #fff; }
+    .palette-btn {
+      border: 1px solid #cbd5e1;
+      background: #fff;
+      border-radius: 10px;
+      padding: 8px 8px;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: #0b4447;
+      cursor: pointer;
+      text-align: center;
+      transition: 0.15s;
+    }
+    .palette-btn:hover { background: #e6f8f7; border-color: #19b5af; transform: translateY(-1px); }
+
+    .canvas-list { display: flex; flex-direction: column; gap: 7px; min-height: 92px; padding: 10px; border: 2px dashed #cbd5e1; border-radius: 14px; background: #f8fafc; }
+    .canvas-card {
+      background: #fff;
+      border: 1.5px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 12px;
+      cursor: pointer;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      transition: 0.15s;
+    }
+    .canvas-card:hover { border-color: #99f6e4; }
+    .canvas-card.selected { border-color: #19b5af; background: #f0fdfa; box-shadow: 0 0 0 3px rgba(25,181,175,0.16); }
+    .canvas-card.dragging { opacity: 0.4; }
+    .canvas-card .ctype { font-size: 10px; font-weight: 800; color: #0b4447; background: #e6f8f7; padding: 2px 7px; border-radius: 6px; text-transform: uppercase; }
+
+    .field-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+    .prop-box { margin-top: 14px; padding: 14px; border: 1.5px solid #19b5af; border-radius: 14px; background: #fff; box-shadow: 0 8px 24px rgba(11,68,71,0.08); }
+    .swatch-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
+    .swatch {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      border: 2px solid #e2e8f0;
+      cursor: pointer;
+      padding: 0;
+    }
+    .swatch:hover { transform: scale(1.1); border-color: #0b4447; }
+
     .phone-wrap { position: sticky; top: 82px; }
-    .phone-frame { width: 300px; margin: 0 auto; background: #0f172a; border-radius: 36px; padding: 11px; box-shadow: 0 22px 54px rgba(11,68,71,0.22); }
-    .phone-screen { background: #fff; border-radius: 26px; overflow: hidden; height: 550px; display: flex; flex-direction: column; }
+    .phone-frame { width: 298px; margin: 0 auto; background: #0f172a; border-radius: 36px; padding: 11px; box-shadow: 0 22px 54px rgba(11,68,71,0.22); }
+    .phone-screen { background: #fff; border-radius: 26px; overflow: hidden; height: 530px; display: flex; flex-direction: column; }
     .phone-top { padding: 14px 14px 12px; background: #0b4447; color: #fff; }
-    .phone-top .t { font-size: 16px; font-weight: 800; }
-    .phone-top .s { font-size: 10.5px; opacity: 0.8; }
+    .phone-top .t { font-size: 15.5px; font-weight: 800; }
+    .phone-top .s { font-size: 10.5px; opacity: 0.85; }
     .phone-body { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 9px; }
+    .prev-blk { cursor: pointer; border-radius: 10px; transition: outline 0.12s; }
+    .prev-blk:hover { outline: 2px dashed rgba(25,181,175,0.65); outline-offset: 2px; }
+    .prev-blk.sel { outline: 2px solid #19b5af; outline-offset: 2px; }
     .phone-nav { display: flex; justify-content: space-around; border-top: 1px solid #e2e8f0; padding: 8px 4px; background: #fff; font-size: 9.5px; font-weight: 700; color: #647b82; }
     .phone-nav .active { color: #0b4447; }
     .ver-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--border-soft); flex-wrap: wrap; }
-    @media (max-width: 1180px) { .dib-grid { grid-template-columns: 1fr; } .phone-wrap { position: static; } }
+    .live-banner {
+      display: none;
+      margin-bottom: 14px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: #ecfdf5;
+      border: 1.5px solid #34d399;
+      color: #065f46;
+      font-size: 13px;
+      font-weight: 700;
+    }
+    .adv-details summary { cursor: pointer; font-size: 12px; font-weight: 700; color: var(--text-secondary); margin-top: 10px; }
+
+    @media (max-width: 1180px) {
+      .dib-grid { grid-template-columns: 1fr; }
+      .phone-wrap { position: static; }
+      .steps-bar { grid-template-columns: 1fr; }
+    }
   </style>
 </head>
 <body>
@@ -49,149 +176,222 @@
     <div class="main-area">
       <header class="topbar" id="topbar"></header>
       <main class="content">
-        <div class="card" style="margin-bottom:16px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
+        <!-- Header Bar -->
+        <div class="card" style="margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
           <div>
-            <h2 style="margin:0;font-size:17px">CodeBihin Dynamic Interface Builder (CB-DIB)</h2>
-            <div style="font-size:12px;color:var(--text-secondary);margin-top:2px">
-              Create & publish brand-new schema-driven Android screens remotely with zero APK reinstall. Version <strong id="dib-ver-label">v1</strong>
+            <h2 style="margin:0;font-size:18px">Easy App Screen Builder</h2>
+            <div style="font-size:12.5px;color:var(--text-secondary);margin-top:2px">
+              Add new pages (like Services, Notices, or Help) straight to users' Android apps — <strong>no APK update needed!</strong> • Version <strong id="dib-ver-label">v1</strong>
             </div>
           </div>
           <div class="btn-group">
-            <button id="btn-seed-services" class="btn" title="One-click acceptance test template">+ CodeBihin Services Template</button>
             <button id="btn-save-draft" class="btn">Save Draft</button>
-            <button id="btn-toggle-disable" class="btn">Disable Screen</button>
-            <button id="btn-publish-screen" class="btn btn-primary">Publish Screen Live</button>
+            <button id="btn-toggle-disable" class="btn">Turn Off</button>
+            <button id="btn-publish-screen" class="btn btn-primary" style="background:#0d9488;border-color:#0d9488;font-weight:800">🚀 Publish to Phones</button>
+          </div>
+        </div>
+
+        <div id="live-banner" class="live-banner"></div>
+
+        <!-- Simple 1-2-3 Visual Guide -->
+        <div class="steps-bar">
+          <div class="step-chip">
+            <span class="step-num">1</span>
+            <div><strong>Pick or Start a Page</strong><span>Choose a template on the left or click "+ Blank Page"</span></div>
+          </div>
+          <div class="step-chip">
+            <span class="step-num">2</span>
+            <div><strong>Add &amp; Edit Blocks</strong><span>Click any block to change text, color, or button action</span></div>
+          </div>
+          <div class="step-chip">
+            <span class="step-num">3</span>
+            <div><strong>Publish Live</strong><span>Check the phone preview on the right, then tap Publish</span></div>
           </div>
         </div>
 
         <div class="dib-grid">
-          <!-- Left: Screens list -->
+          <!-- Left: Your Pages + Quick Templates -->
           <div class="card" style="padding:14px">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-              <strong style="font-size:13.5px">Screens</strong>
-              <button id="btn-new-screen" class="btn btn-primary btn-sm">+ New</button>
+              <strong style="font-size:13.5px">Your App Pages</strong>
+              <button id="btn-new-screen" class="btn btn-primary btn-sm">+ Blank</button>
             </div>
             <div id="screens-list" class="screen-list">
-              <div style="font-size:12px;color:var(--text-secondary)">Loading…</div>
+              <div style="font-size:12px;color:var(--text-secondary)">Loading pages…</div>
             </div>
+
             <hr style="border:none;border-top:1px solid var(--border-soft);margin:14px 0" />
-            <div style="font-size:11px;color:var(--text-secondary);line-height:1.45">
-              <strong>Category A (Remote):</strong> New info/service screens, menus, nav tabs, banners, links, layouts.<br/>
-              <strong>Category B (APK Required):</strong> Native protocols, permissions, new SDKs, WebRTC engines.
+            <strong style="font-size:12px;color:#0b4447">Quick Templates (1 Click)</strong>
+            <div class="tpl-grid">
+              <button type="button" id="btn-tpl-services" class="tpl-btn">🛠 CodeBihin Services</button>
+              <button type="button" id="btn-tpl-notice" class="tpl-btn">📢 Announcement Notice</button>
+              <button type="button" id="btn-tpl-help" class="tpl-btn">❓ Help &amp; FAQ Page</button>
+            </div>
+            <div style="font-size:11px;color:var(--text-secondary);line-height:1.4;margin-top:12px">
+              Tip: Pages appear in the app's <strong>Bottom Bar</strong> or <strong>⋮ Menu</strong> right after you click <strong>Publish to Phones</strong>.
             </div>
           </div>
 
-          <!-- Center: Visual Drag & Drop Builder -->
+          <!-- Center: Simple Visual Builder -->
           <div class="card">
             <div class="tab-strip">
-              <button class="tab-pill active" data-tab="builder">Drag & Drop Builder</button>
-              <button class="tab-pill" data-tab="screen">Screen Settings</button>
-              <button class="tab-pill" data-tab="theme">Theme & Navigation</button>
-              <button class="tab-pill" data-tab="rollout">Rollout</button>
-              <button class="tab-pill" data-tab="versions">Versions & Audit</button>
+              <button class="tab-pill active" data-tab="builder">✏ Edit Page</button>
+              <button class="tab-pill" data-tab="theme">🎨 App Theme</button>
+              <button class="tab-pill" data-tab="advanced">⚙ Advanced &amp; Rollout</button>
+              <button class="tab-pill" data-tab="versions">🕒 History &amp; Undo</button>
             </div>
 
+            <!-- Main Edit Tab (Everything important visible in ONE place!) -->
             <div id="tab-builder">
-              <div style="font-size:12px;font-weight:700;color:var(--text-secondary);margin-bottom:6px">Component Library (click or drag into canvas)</div>
+              <div class="quick-setup">
+                <div class="quick-setup-title">Page Details</div>
+                <div class="field-grid">
+                  <div class="form-field" style="margin:0">
+                    <label>Page Name *</label>
+                    <input id="scr-name" class="input" placeholder="e.g. CodeBihin Services" />
+                  </div>
+                  <div class="form-field" style="margin:0">
+                    <label>Short Subtitle</label>
+                    <input id="scr-desc" class="input" placeholder="e.g. Official tools &amp; updates" />
+                  </div>
+                  <div class="form-field" style="margin:0">
+                    <label>Tab Icon</label>
+                    <select id="scr-icon" class="input">
+                      <option value="services">🛠 Services / Apps</option>
+                      <option value="campaign">📢 Announcement</option>
+                      <option value="help">❓ Help &amp; FAQ</option>
+                      <option value="star">⭐ Star / Featured</option>
+                      <option value="info">ℹ Info</option>
+                      <option value="bolt">⚡ Quick Action</option>
+                      <option value="shield">🛡 Safety</option>
+                      <option value="shop">🛍 Store</option>
+                      <option value="bell">🔔 Alerts</option>
+                      <option value="heart">❤ Community</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div style="display:flex;justify-content:space-between;align-items:end;flex-wrap:wrap;gap:12px;margin-top:10px">
+                  <div>
+                    <label style="display:block;font-size:11.5px;font-weight:700;color:#0b4447;margin-bottom:5px">Where should this page show in the app?</label>
+                    <div class="nav-choices" id="nav-choice-group">
+                      <button type="button" class="nav-choice active" data-nav="bottom">Bottom Tab Bar</button>
+                      <button type="button" class="nav-choice" data-nav="menu">⋮ More Menu</button>
+                      <button type="button" class="nav-choice" data-nav="hidden">Hidden (Link Only)</button>
+                    </div>
+                    <select id="scr-nav" style="display:none">
+                      <option value="bottom">bottom</option>
+                      <option value="menu">menu</option>
+                      <option value="hidden">hidden</option>
+                    </select>
+                  </div>
+
+                  <div style="display:flex;gap:10px;align-items:center">
+                    <div>
+                      <label style="display:block;font-size:11px;font-weight:700;color:#0b4447">Header Color</label>
+                      <input id="scr-accent" type="color" class="input" value="#19B5AF" style="width:54px;height:36px;padding:2px;cursor:pointer" />
+                    </div>
+                    <div>
+                      <label style="display:block;font-size:11px;font-weight:700;color:#0b4447">Page Bg</label>
+                      <input id="scr-bg" type="color" class="input" value="#FFFFFF" style="width:54px;height:36px;padding:2px;cursor:pointer" />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div style="font-size:12px;font-weight:800;color:#0b4447;margin-bottom:6px">Step 2A — Click a block below to add it to your page:</div>
               <div id="palette" class="palette-grid"></div>
-              <div style="font-size:12px;font-weight:700;color:var(--text-secondary);margin-bottom:6px">Screen Canvas (drag cards to reorder)</div>
+
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+                <div style="font-size:12px;font-weight:800;color:#0b4447">Step 2B — Click any block below (or on the phone) to edit it:</div>
+                <span style="font-size:11px;color:var(--text-secondary)">Drag or use ↑ ↓ to reorder</span>
+              </div>
               <div id="canvas-list" class="canvas-list"></div>
+
               <div id="prop-editor" class="prop-box" style="display:none"></div>
             </div>
 
-            <div id="tab-screen" style="display:none">
-              <div class="field-grid">
-                <div class="form-field"><label>Screen Name *</label><input id="scr-name" class="input" placeholder="CodeBihin Services" /></div>
-                <div class="form-field"><label>Screen ID (a-z, 0-9, _ -) *</label><input id="scr-id" class="input" placeholder="codebihin_services" /></div>
-                <div class="form-field"><label>Icon</label>
-                  <select id="scr-icon" class="input">
-                    <option value="services">Services / Apps</option>
-                    <option value="star">Star / Sparkle</option>
-                    <option value="info">Info</option>
-                    <option value="bolt">Bolt</option>
-                    <option value="help">Help</option>
-                    <option value="heart">Heart</option>
-                    <option value="campaign">Announcement</option>
-                    <option value="shield">Shield</option>
-                    <option value="shop">Store</option>
-                    <option value="bell">Bell</option>
-                  </select>
-                </div>
-                <div class="form-field"><label>Navigation Location</label>
-                  <select id="scr-nav" class="input">
-                    <option value="bottom">Bottom Navigation Bar</option>
-                    <option value="menu">Top ⋮ Overflow Menu</option>
-                    <option value="hidden">Hidden (Link Only)</option>
-                  </select>
-                </div>
-                <div class="form-field"><label>Background Color</label><input id="scr-bg" type="color" class="input" value="#FFFFFF" style="height:40px;padding:3px" /></div>
-                <div class="form-field"><label>Accent Color</label><input id="scr-accent" type="color" class="input" value="#19B5AF" style="height:40px;padding:3px" /></div>
-              </div>
-              <div class="form-field" style="margin-top:10px"><label>Description</label><input id="scr-desc" class="input" placeholder="Official services, announcements, and help links." /></div>
-              <div style="margin-top:14px">
-                <button id="btn-delete-screen" class="btn btn-danger btn-sm">Delete This Screen</button>
-              </div>
-            </div>
-
+            <!-- Global Theme Tab -->
             <div id="tab-theme" style="display:none">
+              <p style="font-size:12.5px;color:var(--text-secondary);margin-top:0">Choose the overall look for dynamic pages and see which tabs are currently live.</p>
               <div class="field-grid">
-                <div class="form-field"><label>Global Theme Preset</label>
+                <div class="form-field"><label>Style Preset</label>
                   <select id="thm-preset" class="input">
-                    <option value="light">Light (Default)</option>
+                    <option value="light">Light Clean (Default)</option>
                     <option value="teal">CodeBihin Deep Teal</option>
                     <option value="blue">Professional Blue</option>
                     <option value="dark">Dark Surface</option>
                   </select>
                 </div>
-                <div class="form-field"><label>Primary Color</label><input id="thm-primary" type="color" class="input" value="#1565D8" style="height:40px;padding:3px" /></div>
-                <div class="form-field"><label>Secondary Color</label><input id="thm-secondary" type="color" class="input" value="#0B4447" style="height:40px;padding:3px" /></div>
-                <div class="form-field"><label>Corner Radius (px)</label><input id="thm-radius" type="number" class="input" value="16" min="4" max="28" /></div>
+                <div class="form-field"><label>Main Color</label><input id="thm-primary" type="color" class="input" value="#1565D8" style="height:40px;padding:3px" /></div>
+                <div class="form-field"><label>Second Color</label><input id="thm-secondary" type="color" class="input" value="#0B4447" style="height:40px;padding:3px" /></div>
+                <div class="form-field"><label>Rounded Corners</label><input id="thm-radius" type="number" class="input" value="16" min="4" max="28" /></div>
               </div>
-              <button id="btn-save-theme" class="btn btn-primary" style="margin-top:12px">Save Global Theme & Navigation Config</button>
-              <div style="margin-top:16px">
-                <strong style="font-size:13px">Active Dynamic Navigation Tabs</strong>
+              <button id="btn-save-theme" class="btn btn-primary" style="margin-top:12px">Save Theme Settings</button>
+              <div style="margin-top:18px;padding:12px;background:#f8fafc;border-radius:12px;border:1px solid var(--border)">
+                <strong style="font-size:13px">Currently Live Dynamic Tabs</strong>
                 <div id="nav-summary" style="font-size:12px;color:var(--text-secondary);margin-top:6px"></div>
               </div>
             </div>
 
-            <div id="tab-rollout" style="display:none">
+            <!-- Advanced & Rollout Tab -->
+            <div id="tab-advanced" style="display:none">
               <div class="field-grid">
-                <div class="form-field"><label>Rollout Percentage</label>
+                <div class="form-field">
+                  <label>Internal Page ID (auto-filled)</label>
+                  <input id="scr-id" class="input" placeholder="codebihin_services" />
+                  <div style="font-size:10.5px;color:var(--text-secondary);margin-top:3px">Used automatically so buttons can link to this page.</div>
+                </div>
+                <div class="form-field">
+                  <label>Show to how many users?</label>
                   <select id="rol-pct" class="input">
-                    <option value="100">100% (All Users)</option>
-                    <option value="50">50%</option>
-                    <option value="25">25%</option>
-                    <option value="10">10%</option>
-                    <option value="0">0% (Beta UIDs only)</option>
+                    <option value="100">Everyone (100%)</option>
+                    <option value="50">Half of users (50%)</option>
+                    <option value="25">25% of users</option>
+                    <option value="10">10% test group</option>
+                    <option value="0">Only selected test UIDs</option>
                   </select>
                 </div>
-                <div class="form-field"><label>Target UIDs (comma-separated)</label><input id="rol-uids" class="input" placeholder="Optional beta tester UIDs" /></div>
               </div>
-              <div class="form-field" style="margin-top:10px"><label>Publish Note</label><input id="rol-note" class="input" placeholder="e.g. Added CodeBihin Services bottom tab" /></div>
+              <div class="form-field" style="margin-top:10px">
+                <label>Test User UIDs (optional, comma-separated)</label>
+                <input id="rol-uids" class="input" placeholder="Leave blank for everyone" />
+              </div>
+              <div class="form-field" style="margin-top:10px">
+                <label>What did you change? (short note for users/history)</label>
+                <input id="rol-note" class="input" placeholder="e.g. Added CodeBihin Services page" />
+              </div>
+              <hr style="border:none;border-top:1px solid var(--border-soft);margin:16px 0" />
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+                <div style="font-size:12px;color:var(--text-secondary)">Need to remove this page completely from all phones?</div>
+                <button id="btn-delete-screen" class="btn btn-danger btn-sm">🗑 Delete This Page</button>
+              </div>
             </div>
 
+            <!-- Versions & Undo Tab -->
             <div id="tab-versions" style="display:none">
-              <h3 style="margin:0 0 8px;font-size:14px">Immutable Version History (`ui_versions`)</h3>
+              <h3 style="margin:0 0 6px;font-size:14px">Previous Saved Versions (Click Rollback to Undo)</h3>
               <div id="versions-list" style="margin-bottom:18px;font-size:12.5px">Loading…</div>
-              <h3 style="margin:0 0 8px;font-size:14px">CB-DIB Audit Logs (`ui_audit_logs`)</h3>
+              <h3 style="margin:0 0 6px;font-size:14px">Activity Log</h3>
               <div id="audit-list" style="font-size:12px">Loading…</div>
             </div>
           </div>
 
-          <!-- Right: Live Mobile Preview -->
+          <!-- Right: Live Phone Preview -->
           <div class="phone-wrap">
             <div class="phone-frame">
               <div class="phone-screen" id="prev-screen">
                 <div class="phone-top" id="prev-top">
-                  <div class="t" id="prev-title">New Screen</div>
+                  <div class="t" id="prev-title">New Page</div>
                   <div class="s" id="prev-sub">Live Android Preview</div>
                 </div>
                 <div class="phone-body" id="prev-body"></div>
                 <div class="phone-nav" id="prev-nav"></div>
               </div>
             </div>
-            <div style="text-align:center;font-size:11px;color:var(--text-secondary);margin-top:8px">
-              Live Preview • Syncs to Firestore 9 CB-DIB Collections
+            <div style="text-align:center;font-size:11.5px;color:var(--text-secondary);margin-top:8px">
+              👆 Click any block on the phone to edit it<br/>
+              <span style="font-size:10.5px">Live preview matches Android appearance</span>
             </div>
           </div>
         </div>
