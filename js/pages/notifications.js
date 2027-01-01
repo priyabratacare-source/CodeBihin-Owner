@@ -6,6 +6,7 @@ import {
   deleteNotification,
   dispatchDueScheduledNotifications,
   implementAppChanges,
+  triggerStagedAppRelease,
   resyncNotificationsToSupabase,
 } from "../owner-api.js";
 import { fetchAppReleasesFromSupabase } from "../supabase-config.js";
@@ -39,19 +40,72 @@ function updateOtaBadge() {
 async function loadReleaseHistory() {
   const labelEl = document.getElementById("ota-latest-label");
   const wrapEl = document.getElementById("ota-history-wrap");
+  const readyEl = document.getElementById("ota-ready-wrap");
   try {
-    const releases = await fetchAppReleasesFromSupabase(8);
-    if (!releases.length) {
-      labelEl.textContent = "No live app updates pushed yet via Walkie-Talkie sync channel.";
+    const releases = await fetchAppReleasesFromSupabase(15);
+    const readyList = releases.filter((r) => r.status === "READY");
+    const publishedList = releases.filter((r) => r.status !== "READY");
+
+    if (readyEl) {
+      if (readyList.length) {
+        readyEl.innerHTML = readyList.map((r) => {
+          const mb = r.file_size_bytes ? `${(Number(r.file_size_bytes) / 1048576).toFixed(1)} MB` : "";
+          const parts = Array.isArray(r.changed_parts) ? r.changed_parts.join(", ") : "";
+          return `
+            <div style="background:rgba(25,181,175,0.22);border:1.5px solid #2dd4bf;border-radius:14px;padding:12px 14px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+              <div style="flex:1;min-width:220px">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                  <span style="background:#fde047;color:#111827;font-size:10px;font-weight:900;padding:2px 8px;border-radius:999px">NEW VERSION READY</span>
+                  <strong style="color:#fff;font-size:14.5px">${escapeHtml(r.version_label)} (Build ${Number(r.apk_version_code || 0)})</strong>
+                  ${mb ? `<span style="color:#99f6e4;font-size:11.5px;font-weight:700">${mb}</span>` : ""}
+                  <span style="color:#cbd5e1;font-size:11px">• Source: ${escapeHtml(r.source || "ANTIGRAVITY")}</span>
+                </div>
+                <div style="color:#e6f6f6;font-size:12px;margin-top:4px">${escapeHtml(r.change_summary || parts || "New compiled APK ready to roll out.")}</div>
+                ${r.apk_url ? `<div style="font-size:10.5px;color:#99f6e4;margin-top:3px;word-break:break-all">Direct APK: <a href="${escapeHtml(r.apk_url)}" target="_blank" rel="noopener" style="color:#5eead4">${escapeHtml(r.apk_url)}</a></div>` : ""}
+              </div>
+              <button type="button" class="btn btn-primary" data-trigger-release="${escapeHtml(r.id)}" style="background:#fde047;color:#052023;border:none;font-weight:900;white-space:nowrap">
+                🚀 Trigger Update to All APK Users
+              </button>
+            </div>
+          `;
+        }).join("");
+        readyEl.querySelectorAll("[data-trigger-release]").forEach((btn) => {
+          btn.onclick = async () => {
+            const rel = readyList.find((x) => x.id === btn.dataset.triggerRelease);
+            if (!rel) return;
+            const ok = await confirmDialog(`Trigger ${rel.version_label} (Build ${rel.apk_version_code || 0}) update notification to ALL Android users now?`);
+            if (!ok) return;
+            btn.disabled = true;
+            btn.textContent = "Triggering…";
+            try {
+              await triggerStagedAppRelease(rel);
+              showToast(`Triggered ${rel.version_label} live to all APK users!`, "success");
+              await Promise.all([loadReleaseHistory(), loadData()]);
+            } catch (err) {
+              showToast(err.message, "error");
+              btn.disabled = false;
+              btn.textContent = "🚀 Trigger Update to All APK Users";
+            }
+          };
+        });
+      } else {
+        readyEl.innerHTML = "";
+      }
+    }
+
+    if (!publishedList.length) {
+      labelEl.textContent = readyList.length
+        ? `${readyList.length} new build(s) waiting for your trigger below.`
+        : "No live app updates pushed yet via Walkie-Talkie sync channel.";
       wrapEl.innerHTML = "";
       return;
     }
-    const top = releases[0];
+    const top = publishedList[0];
     labelEl.textContent = `Latest live push: ${top.version_label} • ${top.changes_count} change(s) • ${new Date(Number(top.published_at_ms || Date.now())).toLocaleString("en-IN")}`;
     wrapEl.innerHTML = `
       <div style="font-size:11.5px;color:#8ec5c3;font-weight:700;margin-bottom:6px">Recent Pushed App Updates</div>
       <div style="display:grid;gap:6px">
-        ${releases.slice(0, 5).map((r) => {
+        ${publishedList.slice(0, 5).map((r) => {
           const mode = r.apk_url ? `APK In-Place (code ${r.apk_version_code || "?"})` : "Live OTA (No Install)";
           const parts = Array.isArray(r.changed_parts) ? r.changed_parts.join(", ") : "";
           return `

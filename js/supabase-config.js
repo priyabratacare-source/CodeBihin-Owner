@@ -133,11 +133,15 @@ export async function publishAppReleaseToSupabase({
   apkVersionCode = 0,
   mandatory = false,
   publishedAtMs = Date.now(),
+  status = "PUBLISHED",
+  fileSizeBytes = 0,
+  sha256 = "",
+  source = "OWNER",
 }) {
   const safeApkUrl = String(apkUrl || "").trim().startsWith("https://") ? String(apkUrl).trim().slice(0, 2000) : "";
   const payload = {
     id: String(id || `rel_${releaseSeq}`).slice(0, 128),
-    version_label: String(versionLabel || "v2.8.0-live").trim().slice(0, 64),
+    version_label: String(versionLabel || "v2.8.2").trim().slice(0, 64),
     release_seq: Number(releaseSeq) || Date.now(),
     changes_count: Math.max(1, Math.min(500, Number(changesCount) || 1)),
     change_summary: String(changeSummary || "").trim().slice(0, 2000),
@@ -148,6 +152,10 @@ export async function publishAppReleaseToSupabase({
     apk_version_code: Math.max(0, Number(apkVersionCode) || 0),
     mandatory: Boolean(mandatory),
     published_at_ms: Number(publishedAtMs) || Date.now(),
+    status: status === "READY" ? "READY" : "PUBLISHED",
+    file_size_bytes: Math.max(0, Number(fileSizeBytes) || 0),
+    sha256: String(sha256 || "").trim().slice(0, 128),
+    source: String(source || "OWNER").trim().slice(0, 40),
   };
   const res = await fetch(`${SUPABASE_URL}/rest/v1/app_releases?on_conflict=id`, {
     method: "POST",
@@ -161,8 +169,77 @@ export async function publishAppReleaseToSupabase({
   return payload;
 }
 
+export async function triggerReadyReleaseInSupabase(id) {
+  if (!id) throw new Error("Missing release id");
+  const now = Date.now();
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/app_releases?id=eq.${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    headers: { ...SUPA_JSON_HEADERS, Prefer: "return=representation" },
+    body: JSON.stringify({
+      status: "PUBLISHED",
+      release_seq: now,
+      published_at_ms: now,
+    }),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(`Could not trigger release (HTTP ${res.status}): ${errText.slice(0, 140)}`);
+  }
+  const rows = await res.json().catch(() => []);
+  return Array.isArray(rows) && rows[0] ? rows[0] : null;
+}
+
 export async function fetchAppReleasesFromSupabase(limit = 20) {
   const res = await fetch(`${SUPABASE_URL}/rest/v1/app_releases?order=release_seq.desc&limit=${limit}`, {
+    headers: { apikey: SUPABASE_PUBLISHABLE_KEY, Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}` },
+  });
+  if (!res.ok) return [];
+  const data = await res.json().catch(() => []);
+  return Array.isArray(data) ? data : [];
+}
+
+/**
+ * Converts Google Drive view/open links into direct HTTPS download links so
+ * Android DownloadManager saves the actual APK binary instead of an HTML page.
+ */
+export function normalizeDirectApkUrl(rawUrl) {
+  const s = String(rawUrl || "").trim();
+  if (!s) return "";
+  const m1 = s.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/);
+  if (m1) return `https://drive.google.com/uc?export=download&id=${m1[1]}`;
+  const m2 = s.match(/drive\.google\.com\/open\?id=([a-zA-Z0-9_-]+)/);
+  if (m2) return `https://drive.google.com/uc?export=download&id=${m2[1]}`;
+  return s;
+}
+
+export async function mirrorPlatformFlagsToSupabase(flags) {
+  const payload = {
+    id: "global",
+    internal_location_tracking: flags.internalLocationTracking === true,
+    screenshot_protection: flags.screenshotProtection === true,
+    walkie_enabled: flags.walkieEnabled !== false,
+    calling_enabled: flags.callingEnabled !== false,
+    live_location_enabled: flags.liveLocationEnabled !== false,
+    media_sharing_enabled: flags.mediaSharingEnabled !== false,
+    messaging_enabled: flags.messagingEnabled !== false,
+    maintenance_mode: flags.maintenanceMode === true,
+    maintenance_message: String(flags.maintenanceMessage || "").trim().slice(0, 500),
+    app_notice: String(flags.appNotice || "").trim().slice(0, 500),
+    updated_at_ms: Date.now(),
+  };
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/platform_flags?on_conflict=id`, {
+    method: "POST",
+    headers: { ...SUPA_JSON_HEADERS, Prefer: "resolution=merge-duplicates,return=minimal" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(`Supabase platform_flags sync failed (HTTP ${res.status}): ${errText.slice(0, 140)}`);
+  }
+}
+
+export async function fetchAppDevicesFromSupabase(limit = 200) {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/app_devices?order=updated_at_ms.desc&limit=${limit}`, {
     headers: { apikey: SUPABASE_PUBLISHABLE_KEY, Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}` },
   });
   if (!res.ok) return [];

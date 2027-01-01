@@ -199,12 +199,12 @@
     .mobile-menu-btn { display: none; }
 
     .seg-tabs {
-      position: relative; display: grid; grid-template-columns: repeat(4, 1fr);
+      position: relative; display: grid; grid-template-columns: repeat(5, 1fr);
       background: var(--bg); padding: 4px; border-radius: 12px; border: 1px solid var(--border);
     }
     .seg-glider {
       position: absolute; top: 4px; bottom: 4px; left: 4px;
-      width: calc(25% - 2px); border-radius: 9px;
+      width: calc(20% - 2px); border-radius: 9px;
       background: var(--surface);
       box-shadow: 0 2px 8px rgba(11, 68, 71, 0.12);
       transition: transform 0.28s var(--ease);
@@ -212,11 +212,51 @@
     }
     .seg-tab {
       position: relative; z-index: 1; border: none; background: transparent;
-      padding: 6px 4px; font-size: 11.5px; font-weight: 700; color: var(--muted);
+      padding: 6px 2px; font-size: 11px; font-weight: 700; color: var(--muted);
       cursor: pointer; border-radius: 9px; transition: color 0.2s ease;
     }
     .seg-tab.active { color: var(--cyan-dark); }
     body.dark .seg-tab.active { color: #5eead4; }
+
+    /* Embedded Web Walkie-Talkie */
+    .rail-dot.speaking { background: #ef4444; animation: wkBlink 0.9s infinite; }
+    @keyframes wkBlink { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(1.25); } }
+    .walkie-pane {
+      flex: 1; overflow-y: auto; padding: 18px 20px; background: var(--chat-bg);
+      display: flex; flex-direction: column; gap: 14px;
+    }
+    .wk-hero {
+      background: linear-gradient(135deg, #062124 0%, #0b4447 100%);
+      color: #e6f6f6; border-radius: 20px; padding: 18px; border: 1px solid rgba(25,181,175,0.35);
+      display: flex; flex-direction: column; align-items: center; text-align: center; gap: 12px;
+      box-shadow: 0 12px 32px rgba(6,33,36,0.22);
+    }
+    .wk-live-pill {
+      display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 999px;
+      font-size: 11px; font-weight: 800; letter-spacing: 0.04em;
+      background: rgba(255,255,255,0.12); color: #99f6e4;
+    }
+    .wk-live-pill.on-air { background: #dc2626; color: #fff; animation: wkBlink 1s infinite; }
+    .wk-ptt-btn {
+      width: 128px; height: 128px; border-radius: 999px; border: 4px solid rgba(94,234,212,0.55);
+      background: radial-gradient(circle at 35% 30%, #2dd4bf, #0b4447);
+      color: #fff; font-weight: 900; font-size: 14px; cursor: pointer;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+      box-shadow: 0 12px 30px rgba(0,0,0,0.32); transition: transform 0.16s var(--ease), box-shadow 0.2s ease;
+      user-select: none;
+    }
+    .wk-ptt-btn:hover { transform: scale(1.03); }
+    .wk-ptt-btn.recording {
+      background: radial-gradient(circle at 35% 30%, #f87171, #991b1b);
+      border-color: #fecaca; animation: pulseRing 1.2s infinite;
+    }
+    .wk-clip-card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+      padding: 10px 12px; display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; flex-wrap: wrap;
+    }
+    .wk-clip-card.playing { border-color: var(--cyan); background: var(--cyan-soft); }
+    .wk-clip-card.unread { border-left: 3px solid #ef4444; }
 
     .search-pill {
       background: var(--bg); color: var(--text); border-radius: 999px;
@@ -488,6 +528,10 @@
       <button class="rail-btn" id="tab-calls" title="Call History">
         <span class="ico">📞</span><span class="lbl">Calls</span>
       </button>
+      <button class="rail-btn" id="tab-walkie" title="Walkie-Talkie Push-to-Talk">
+        <span class="ico">📻</span><span class="lbl">Walkie</span>
+        <span class="rail-dot hidden" id="walkie-dot"></span>
+      </button>
 
       <div class="rail-divider"></div>
 
@@ -541,6 +585,7 @@
           <button type="button" class="seg-tab" data-tab="status">Status</button>
           <button type="button" class="seg-tab" data-tab="groups">Groups</button>
           <button type="button" class="seg-tab" data-tab="calls">Calls</button>
+          <button type="button" class="seg-tab" data-tab="walkie">Walkie</button>
         </div>
 
         <input id="list-search" class="search-pill" type="search" placeholder="Search conversations, groups…" />
@@ -588,6 +633,42 @@
           <strong>Welcome to CodeBihin Web</strong>
           <p style="font-size:13px">Expand the smooth slidebar on the left for quick navigation. Chat, share photos/files via Supabase, post 24h Status stories, send voice notes, or start WebRTC calls.</p>
         </div>
+      </div>
+
+      <!-- Integrated Walkie-Talkie (Push-to-Talk) Pane -->
+      <div id="walkie-view" class="walkie-pane hidden">
+        <div class="wk-hero">
+          <div class="wk-live-pill" id="wchat-live-pill">STANDBY</div>
+          <div style="font-size:12.5px;color:#99f6e4;max-width:420px" id="wchat-speaker-banner">
+            Live HTTPS Push-to-Talk synced with Android &amp; Owner Control Room.
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;width:100%;max-width:420px">
+            <select id="wchat-target-type" style="width:auto;min-width:170px;background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(94,234,212,0.35)">
+              <option value="OWNER" style="color:#0f172a">Owner / Control Room</option>
+              <option value="ROOM" style="color:#0f172a">All Users / Room</option>
+              <option value="USER" style="color:#0f172a">Specific User</option>
+            </select>
+            <select id="wchat-target-user" class="hidden" style="width:auto;min-width:170px;background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(94,234,212,0.35)"></select>
+          </div>
+          <button type="button" id="wchat-ptt-btn" class="wk-ptt-btn">
+            <span style="font-size:32px">🎙️</span>
+            <span id="wchat-ptt-label">TAP TO SPEAK</span>
+          </button>
+          <div style="font-size:12px;color:#cbd5e1" id="wchat-ptt-status">Ready • Select target &amp; tap to transmit</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">
+            <button type="button" class="btn btn-ghost" id="wchat-ping-btn" style="background:rgba(255,255,255,0.14);color:#fff">🔔 Ping Target</button>
+            <button type="button" class="btn btn-primary" id="wchat-enable-audio-btn">🔊 Enable Auto-Play &amp; Chime</button>
+          </div>
+          <div style="font-size:10.5px;color:#8ec5c3">Note: Transmitted over HTTPS and monitored by Control Room (not E2E encrypted).</div>
+        </div>
+        <div id="wchat-disabled-note" class="notice-bar perm-warn hidden" style="border-radius:12px">
+          Walkie-Talkie is currently disabled by the Owner in System Settings.
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between">
+          <strong style="font-size:13.5px">Recent Voice Transmissions</strong>
+          <span style="font-size:11.5px;color:var(--muted)" id="wchat-sync-label">Connecting…</span>
+        </div>
+        <div id="wchat-clips-list" style="display:flex;flex-direction:column;gap:8px"></div>
       </div>
 
       <div id="emoji-popover" class="emoji-popover hidden"></div>

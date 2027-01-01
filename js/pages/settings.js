@@ -8,7 +8,10 @@ const KEYS = [
   "registrationEnabled",
   "messagingEnabled",
   "maintenanceMode",
+  "screenshotProtection",
+  "internalLocationTracking",
   "callingEnabled",
+  "walkieEnabled",
   "liveLocationEnabled",
   "mediaSharingEnabled",
 ];

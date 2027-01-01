@@ -29,6 +29,9 @@ import {
   mirrorOwnerNotificationToSupabase,
   deleteOwnerNotificationFromSupabase,
   publishAppReleaseToSupabase,
+  triggerReadyReleaseInSupabase,
+  normalizeDirectApkUrl,
+  mirrorPlatformFlagsToSupabase,
 } from "./supabase-config.js";
 
 function sortedPairId(uidA, uidB) {
@@ -683,6 +686,9 @@ export async function updateSystemSettings(settings) {
     registrationEnabled: Boolean(settings.registrationEnabled),
     messagingEnabled: Boolean(settings.messagingEnabled),
     maintenanceMode: Boolean(settings.maintenanceMode),
+    screenshotProtection: Boolean(settings.screenshotProtection),
+    internalLocationTracking: Boolean(settings.internalLocationTracking),
+    walkieEnabled: settings.walkieEnabled !== false,
     callingEnabled: settings.callingEnabled !== false,
     liveLocationEnabled: settings.liveLocationEnabled !== false,
     mediaSharingEnabled: settings.mediaSharingEnabled !== false,
@@ -691,6 +697,9 @@ export async function updateSystemSettings(settings) {
     updatedAt: serverTimestamp(),
   };
   await setDoc(doc(db, "systemSettings", "global"), payload, { merge: true });
+  await mirrorPlatformFlagsToSupabase(payload).catch((e) => {
+    console.warn("platform_flags mirror warning:", e);
+  });
   await writeAuditLog({
     action: "OWNER_UPDATED_SYSTEM_SETTINGS",
     metadata: {
@@ -698,6 +707,9 @@ export async function updateSystemSettings(settings) {
       registrationEnabled: payload.registrationEnabled,
       messagingEnabled: payload.messagingEnabled,
       maintenanceMode: payload.maintenanceMode,
+      screenshotProtection: payload.screenshotProtection,
+      internalLocationTracking: payload.internalLocationTracking,
+      walkieEnabled: payload.walkieEnabled,
       callingEnabled: payload.callingEnabled,
       liveLocationEnabled: payload.liveLocationEnabled,
       mediaSharingEnabled: payload.mediaSharingEnabled,
@@ -907,7 +919,8 @@ export async function implementAppChanges({
   const parts = Array.isArray(changedParts) ? changedParts.filter(Boolean).slice(0, 30) : [];
   const summaryLines = String(changeSummary || "").split("\n").map((s) => s.trim()).filter(Boolean);
   const changesCount = Math.max(1, parts.length || summaryLines.length || 1);
-  const safeApkUrl = String(apkUrl || "").trim();
+  const rawApkUrl = String(apkUrl || "").trim();
+  const safeApkUrl = normalizeDirectApkUrl(rawApkUrl);
   if (safeApkUrl && !safeApkUrl.startsWith("https://")) {
     throw new Error("APK download URL must start with https://");
   }
@@ -1014,6 +1027,73 @@ export async function implementAppChanges({
   });
 
   return { release: releasePayload, notifId, title: fullTitle, body: fullBody, changesCount };
+}
+
+export async function triggerStagedAppRelease(rel) {
+  if (!rel?.id) throw new Error("Missing release record");
+  const owner = auth.currentUser;
+  const now = Date.now();
+  const updated = await triggerReadyReleaseInSupabase(rel.id);
+  const cleanVersion = String(rel.version_label || "v2.8.2").trim();
+  const parts = Array.isArray(rel.changed_parts) ? rel.changed_parts : [];
+  const changesCount = Math.max(1, Number(rel.changes_count) || parts.length || 1);
+  const safeApkUrl = normalizeDirectApkUrl(rel.apk_url || "");
+  const safeApkCode = Number(rel.apk_version_code) || 0;
+
+  const fullTitle = `New CodeBihin Update • ${cleanVersion} (Build ${safeApkCode})`.slice(0, 130);
+  const fullBody = `${String(rel.change_summary || "New app version ready.").trim()}${parts.length ? `\nUpdated: ${parts.join(", ")}` : ""}\nTap Update in Notifications to install in place (chats stay safe).`.slice(0, 1450);
+
+  let notifId = `upd_${now}`;
+  try {
+    const nRef = await addDoc(collection(db, "notifications"), {
+      title: fullTitle.slice(0, 120),
+      body: fullBody.slice(0, 1000),
+      targetType: "ALL",
+      targetUid: "",
+      targetLabel: "All Users",
+      mode: "INSTANT",
+      autoTrigger: "",
+      status: "SENT",
+      kind: "UPDATE",
+      releaseVersion: cleanVersion,
+      changesCount,
+      apkUrl: safeApkUrl,
+      apkVersionCode: safeApkCode,
+      scheduledFor: null,
+      sentAt: serverTimestamp(),
+      priority: "high",
+      createdByUid: owner?.uid || "",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    notifId = nRef.id;
+  } catch (e) {
+    console.warn("Firestore triggered-release notification skipped:", e.message);
+  }
+
+  await mirrorOwnerNotificationToSupabase({
+    id: notifId,
+    title: fullTitle,
+    body: fullBody,
+    targetType: "ALL",
+    targetUid: "",
+    priority: "high",
+    kind: "UPDATE",
+    releaseVersion: cleanVersion,
+    changesCount,
+    apkUrl: safeApkUrl,
+    apkVersionCode: safeApkCode,
+    sentAtMs: now,
+  });
+
+  await writeAuditLog({
+    action: "OWNER_TRIGGERED_STAGED_RELEASE",
+    targetUid: rel.id,
+    reason: fullTitle,
+    metadata: { versionLabel: cleanVersion, apkVersionCode: safeApkCode, apkUrl: safeApkUrl, changesCount },
+  });
+
+  return updated || rel;
 }
 
 function normalizePhoneOptional(rawPhone) {

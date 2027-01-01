@@ -140,10 +140,13 @@ function pushCtrlAlert(item) {
   return true;
 }
 
+let __cbReadyReleases = [];
+
 function paintAlertUi() {
   const unreadWalkie = __cbUnreadItems.filter((x) => x.unread).length;
   const statsPending = Number(__cbLastStats?.pendingRegistrations || 0) + Number(__cbLastStats?.openSupportTickets || 0);
-  const totalCount = unreadWalkie + statsPending;
+  const readyCount = __cbReadyReleases.length;
+  const totalCount = unreadWalkie + statsPending + readyCount;
   const isLive = __cbLiveSpeakers.length > 0;
 
   // Update browser tab title subtly for Control Room awareness
@@ -210,6 +213,11 @@ function paintAlertUi() {
         `<a class="notif-item live" href="walkie.html"><strong>🔴 SPEAKING NOW: ${escapeHtml(sp.display_name || sp.user_id)}</strong><div>Target: ${escapeHtml(sp.target_uid || "OWNER")} • Click to listen live →</div></a>`
       );
     });
+    __cbReadyReleases.forEach((rel) => {
+      parts.push(
+        `<a class="notif-item" href="notifications.html" style="border-left:3px solid #eab308;background:#fefce8"><strong>🆕 New APK Ready: ${escapeHtml(rel.version_label)} (Build ${Number(rel.apk_version_code || 0)})</strong><div style="color:#64748b">Click to open Notifications &amp; Trigger Update to users →</div></a>`
+      );
+    });
     __cbUnreadItems.slice(0, 18).forEach((it) => {
       parts.push(
         `<a class="notif-item" href="${escapeHtml(it.href || "walkie.html")}" data-alert-id="${escapeHtml(it.id)}"><strong>${it.unread ? "● " : ""}${escapeHtml(it.title)}</strong><div style="color:#64748b;margin-top:2px">${escapeHtml(it.body)} • ${new Date(it.ts).toLocaleTimeString()}</div></a>`
@@ -240,15 +248,19 @@ function paintAlertUi() {
 
 async function pollControlRoomSignals() {
   try {
-    const [stRes, clRes] = await Promise.all([
+    const [stRes, clRes, relRes] = await Promise.all([
       fetch(`${SUPABASE_URL}/rest/v1/walkie_status?order=updated_at_ms.desc&limit=25`, { headers: SUPA_HEADERS })
         .then((r) => (r.ok ? r.json() : []))
         .catch(() => []),
       fetch(`${SUPABASE_URL}/rest/v1/walkie_clips?order=created_at_ms.desc&limit=15`, { headers: SUPA_HEADERS })
         .then((r) => (r.ok ? r.json() : []))
         .catch(() => []),
+      fetch(`${SUPABASE_URL}/rest/v1/app_releases?status=eq.READY&order=release_seq.desc&limit=5`, { headers: SUPA_HEADERS })
+        .then((r) => (r.ok ? r.json() : []))
+        .catch(() => []),
     ]);
 
+    __cbReadyReleases = Array.isArray(relRes) ? relRes : [];
     const now = Date.now();
     __cbLiveSpeakers = Array.isArray(stRes)
       ? stRes.filter((s) => s.is_speaking && (now - Number(s.updated_at_ms || 0)) < 16000)

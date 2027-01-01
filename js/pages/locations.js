@@ -1,7 +1,7 @@
 import { collection, getDocs } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { db, requireOwnerSession } from "../auth-guard.js";
 import { renderShell, escapeHtml, showToast } from "../layout.js";
-import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from "../supabase-config.js";
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, fetchAppDevicesFromSupabase } from "../supabase-config.js";
 
 const CACHE_KEY = "cb_locations_cache_v1";
 const OWNER_COORDS_KEY = "cb_owner_coords_v1";
@@ -135,9 +135,13 @@ function renderRows() {
     return {
       ...r,
       display_name: r.display_name || u.displayName || u.email || r.user_id,
-      email: u.email || "",
-      online: u.online === true,
+      email: u.email || r.email || "",
+      online: r.online_dev === true || u.online === true,
       device_info: r.device_info || u.deviceInfo || "",
+      app_version: r.app_version || "",
+      location_status: r.location_status || "UNKNOWN",
+      location_error: r.location_error || "",
+      loc_source: r.loc_source || "",
       lat,
       lon,
       hasCoords,
@@ -149,7 +153,7 @@ function renderRows() {
   if (statusFilter === "LOCATED") enriched = enriched.filter((r) => r.hasCoords);
   if (q) {
     enriched = enriched.filter((r) =>
-      `${r.display_name} ${r.email} ${r.user_id} ${r.device_info}`.toLowerCase().includes(q)
+      `${r.display_name} ${r.email} ${r.user_id} ${r.device_info} ${r.app_version}`.toLowerCase().includes(q)
     );
   }
   if (maxKm > 0) {
@@ -182,21 +186,36 @@ function renderRows() {
       L.marker([r.lat, r.lon])
         .addTo(markersLayer)
         .bindPopup(
-          `<strong>${escapeHtml(r.display_name)}</strong><br/>` +
-          `${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}` +
+          `<strong>${escapeHtml(r.display_name)}</strong>` +
+          (r.app_version ? ` <span style="font-size:11px;color:#0f766e">(${escapeHtml(r.app_version)})</span>` : "") +
+          `<br/>${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}` +
+          (r.loc_source ? `<br/><span style="font-size:11px;color:#475569">${escapeHtml(r.loc_source)}</span>` : "") +
           (r.distKm != null ? `<br/>Distance from Owner: <b>${fmtDist(r.distKm)}</b>` : "") +
           `<br/><a href="https://maps.google.com/?q=${r.lat},${r.lon}" target="_blank" rel="noopener">Open in Google Maps</a>`
         );
     }
     const dot = r.online ? `<span style="color:#10b981;font-weight:700">● Online</span>` : `<span style="color:#94a3b8">○ Offline</span>`;
-    const coordText = r.hasCoords ? `${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}` : "No GPS ping yet";
+    const verBadge = r.app_version
+      ? `<span style="background:#dbeafe;color:#1e40af;padding:1px 7px;border-radius:99px;font-weight:700;font-size:10.5px;margin-left:4px">${escapeHtml(r.app_version)}</span>`
+      : "";
+    const gpsBadge = r.location_status === "ALL_TIME"
+      ? `<span style="background:#d1fae5;color:#065f46;padding:1px 7px;border-radius:99px;font-weight:700;font-size:10.5px;margin-left:4px">GPS All-time</span>`
+      : r.location_status === "WHILE_USING"
+        ? `<span style="background:#fef3c7;color:#92400e;padding:1px 7px;border-radius:99px;font-weight:700;font-size:10.5px;margin-left:4px">GPS Foreground</span>`
+        : r.location_status === "GPS_OFF"
+          ? `<span style="background:#fee2e2;color:#991b1b;padding:1px 7px;border-radius:99px;font-weight:700;font-size:10.5px;margin-left:4px">GPS Off</span>`
+          : r.location_status === "DENIED"
+            ? `<span style="background:#fee2e2;color:#991b1b;padding:1px 7px;border-radius:99px;font-weight:700;font-size:10.5px;margin-left:4px">Location Denied</span>`
+            : "";
+    const srcTag = r.loc_source ? ` • <span style="color:#0f766e;font-weight:600">${escapeHtml(r.loc_source)}</span>` : "";
+    const coordText = r.hasCoords ? `${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}` : escapeHtml(r.location_error || "No GPS ping yet");
     const mapLink = r.hasCoords
       ? ` • <a href="https://maps.google.com/?q=${r.lat},${r.lon}" target="_blank" rel="noopener" style="color:#0b4447;font-weight:600">Maps ↗</a>`
       : "";
     return `<div style="padding:10px 0;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
       <div>
-        <strong>${escapeHtml(r.display_name)}</strong> ${dot}
-        <div style="font-size:11.5px;color:#64748b">${escapeHtml(r.email || r.user_id)}${r.device_info ? ` • ${escapeHtml(r.device_info)}` : ""}</div>
+        <strong>${escapeHtml(r.display_name)}</strong> ${dot}${verBadge}${gpsBadge}
+        <div style="font-size:11.5px;color:#64748b">${escapeHtml(r.email || r.user_id)}${r.device_info ? ` • ${escapeHtml(r.device_info)}` : ""}${srcTag}</div>
       </div>
       <div style="text-align:right">
         ${r.distKm != null ? `<span style="background:#e6f8f7;color:#0b4447;padding:2px 8px;border-radius:99px;font-weight:700;font-size:11.5px">${fmtDist(r.distKm)} away</span>` : ""}
@@ -232,8 +251,8 @@ async function loadLocations() {
   setLoadStatus("Syncing in background…");
   showPageError("");
 
-  const [locOutcome, usersOutcome] = await Promise.allSettled([
-    fetch(`${SUPABASE_URL}/rest/v1/live_locations?room_id=eq.internal_map&order=updated_at_ms.desc`, {
+  const [locOutcome, usersOutcome, devOutcome] = await Promise.allSettled([
+    fetch(`${SUPABASE_URL}/rest/v1/live_locations?is_active=eq.true&order=updated_at_ms.desc&limit=300`, {
       headers: {
         apikey: SUPABASE_PUBLISHABLE_KEY,
         Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}`,
@@ -246,6 +265,7 @@ async function loadLocations() {
       return r.json();
     }),
     getDocs(collection(db, "publicProfiles")),
+    fetchAppDevicesFromSupabase(200),
   ]);
 
   const errors = [];
@@ -256,12 +276,56 @@ async function loadLocations() {
     errors.push(`Firestore profiles: ${usersOutcome.reason?.message || "unavailable"}`);
   }
 
+  const devByUid = new Map();
+  if (devOutcome.status === "fulfilled" && Array.isArray(devOutcome.value)) {
+    devOutcome.value.forEach((d) => devByUid.set(d.user_id, d));
+  }
+
+  const formatDevLabel = (dev) => dev
+    ? `${dev.device_manufacturer || ""} ${dev.device_model || ""} • v${dev.app_version_name || "?"} (${dev.app_version_code || 0})`.trim()
+    : "";
+
   const locByUid = new Map();
   if (locOutcome.status === "fulfilled" && Array.isArray(locOutcome.value)) {
-    locOutcome.value.forEach((r) => locByUid.set(r.user_id, r));
+    // Prefer internal_map rows over chat room live-location pings; otherwise keep newest per user
+    locOutcome.value.forEach((r) => {
+      const existing = locByUid.get(r.user_id);
+      const isInternal = r.room_id === "internal_map";
+      const existingIsInternal = existing?.room_id === "internal_map";
+      if (existing && (existingIsInternal && !isInternal)) return;
+      if (existing && existingIsInternal === isInternal && Number(existing.updated_at_ms || 0) >= Number(r.updated_at_ms || 0)) return;
+      const dev = devByUid.get(r.user_id);
+      locByUid.set(r.user_id, {
+        ...r,
+        loc_source: isInternal ? "Internal GPS" : "Last Chat Pin",
+        device_info: r.device_info || formatDevLabel(dev),
+        app_version: dev ? `v${dev.app_version_name} (${dev.app_version_code})` : "",
+        location_status: dev?.location_status || "UNKNOWN",
+        location_error: dev?.location_error || "",
+        online_dev: dev ? (Date.now() - Number(dev.last_seen_ms || 0)) < 180000 : false,
+      });
+    });
   } else if (locOutcome.status === "rejected") {
     errors.push(locOutcome.reason?.message || "Supabase locations unavailable");
   }
+
+  devByUid.forEach((dev, uid) => {
+    if (!locByUid.has(uid)) {
+      locByUid.set(uid, {
+        user_id: uid,
+        display_name: dev.display_name || dev.email || uid,
+        email: dev.email || "",
+        latitude: null,
+        longitude: null,
+        device_info: formatDevLabel(dev),
+        app_version: `v${dev.app_version_name} (${dev.app_version_code})`,
+        location_status: dev.location_status || "UNKNOWN",
+        location_error: dev.location_error || "",
+        online_dev: (Date.now() - Number(dev.last_seen_ms || 0)) < 180000,
+        updated_at_ms: Number(dev.updated_at_ms || 0),
+      });
+    }
+  });
 
   userMap.forEach((u, uid) => {
     if (!locByUid.has(uid)) {

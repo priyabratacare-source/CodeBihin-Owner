@@ -26,7 +26,7 @@ import {
   arrayRemove,
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { FIREBASE_CONFIG, AUTHORIZED_OWNER_EMAIL } from "../firebase-config.js";
-import { uploadToSupabase, upsertLiveLocation } from "../supabase-config.js";
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, uploadToSupabase, upsertLiveLocation } from "../supabase-config.js";
 
 const app = initializeApp(FIREBASE_CONFIG);
 const auth = getAuth(app);
@@ -458,6 +458,8 @@ function startListeners() {
     },
     (err) => recordPermError("callsOut", "Outgoing Calls", err)
   );
+
+  startWebWalkiePolling();
 }
 
 // 4. Left List Pane Renderer
@@ -596,6 +598,8 @@ function renderList() {
 function openChat(target) {
   activeChat = target;
   seenMsgIds = new Set();
+  $("walkie-view")?.classList.add("hidden");
+  $("messages")?.classList.remove("hidden");
   $("app-view").classList.add("chat-open");
   $("btn-mobile-back").classList.remove("hidden");
   $("btn-msg-search").classList.remove("hidden");
@@ -1154,14 +1158,39 @@ $("story-close").onclick = () => { clearInterval(storyTimer); $("story-overlay")
 $("story-next").onclick = () => showStoryAt(storyIndex + 1);
 
 // 8. Smooth Tab Glider Navigation & Modals
-const TAB_ORDER = ["chats", "status", "groups", "calls"];
+const TAB_ORDER = ["chats", "status", "groups", "calls", "walkie"];
 function setTab(name) {
   activeTab = name;
   const idx = Math.max(0, TAB_ORDER.indexOf(name));
-  TAB_ORDER.forEach((t) => $(`tab-${t}`).classList.toggle("active", t === name));
+  TAB_ORDER.forEach((t) => { const el = $(`tab-${t}`); if (el) el.classList.toggle("active", t === name); });
   document.querySelectorAll(".seg-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
   const glider = $("seg-glider");
   if (glider) glider.style.transform = `translateX(${idx * 100}%)`;
+
+  const wView = $("walkie-view");
+  const msgEl = $("messages");
+  const compEl = $("composer");
+  if (name === "walkie") {
+    if (wView) wView.classList.remove("hidden");
+    if (msgEl) msgEl.classList.add("hidden");
+    if (compEl) compEl.classList.add("hidden");
+    $("msg-search-bar")?.classList.add("hidden");
+    $("btn-msg-search")?.classList.add("hidden");
+    $("btn-group-info")?.classList.add("hidden");
+    $("btn-call-audio")?.classList.add("hidden");
+    $("btn-call-video")?.classList.add("hidden");
+    $("btn-clear-chat")?.classList.add("hidden");
+    $("active-avatar").textContent = "📻";
+    $("active-title").textContent = "Walkie-Talkie Live";
+    $("active-sub").textContent = "Push-to-Talk Radio • Synced with Android & Control Room";
+    $("app-view")?.classList.add("chat-open");
+    populateWalkieTargets();
+    pollWebWalkie();
+  } else {
+    if (wView) wView.classList.add("hidden");
+    if (msgEl) msgEl.classList.remove("hidden");
+    if (activeChat && compEl) compEl.classList.remove("hidden");
+  }
   closeMobileDrawer();
   renderList();
 }
@@ -1169,6 +1198,7 @@ $("tab-chats").onclick = () => setTab("chats");
 $("tab-status").onclick = () => setTab("status");
 $("tab-groups").onclick = () => setTab("groups");
 $("tab-calls").onclick = () => setTab("calls");
+if ($("tab-walkie")) $("tab-walkie").onclick = () => setTab("walkie");
 document.querySelectorAll(".seg-tab").forEach((btn) => { btn.onclick = () => setTab(btn.dataset.tab); });
 
 $("list-search").oninput = renderList;
@@ -1509,5 +1539,397 @@ $("btn-new-group").onclick = openNewGroupModal;
 $("pane-cta").onclick = () => {
   if (activeTab === "status") openPostStatusModal();
   else if (activeTab === "groups") openNewGroupModal();
+  else if (activeTab === "walkie") pollWebWalkie();
   else openNewChatModal();
 };
+
+// 9. Embedded Live Web Walkie-Talkie (Push-to-Talk via Supabase)
+const WK_HEADERS = {
+  apikey: SUPABASE_PUBLISHABLE_KEY,
+  Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}`,
+};
+let wkStatuses = [];
+let wkClips = [];
+let wkPollTimer = null;
+let wkSeenIds = new Set();
+let wkUnreadIds = new Set();
+let wkPrimed = false;
+let wkAudioUnlocked = false;
+let wkAudioCtx = null;
+let wkQueue = [];
+let wkIsPlaying = false;
+let wkCurrentAudio = null;
+let wkCurrentClip = null;
+let wkRecorder = null;
+let wkChunks = [];
+let wkRecording = false;
+let wkRecStartMs = 0;
+let wkLastClipKey = "";
+let wkDirLoaded = false;
+
+function wkChime(kind = "clip") {
+  try {
+    if (!wkAudioUnlocked) return;
+    if (!wkAudioCtx) wkAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (wkAudioCtx.state === "suspended") wkAudioCtx.resume().catch(() => {});
+    const now = wkAudioCtx.currentTime;
+    (kind === "live" ? [880, 1175] : [660, 880]).forEach((f, idx) => {
+      const osc = wkAudioCtx.createOscillator();
+      const gain = wkAudioCtx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(f, now + idx * 0.08);
+      gain.gain.setValueAtTime(0.07, now + idx * 0.08);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.08 + 0.13);
+      osc.connect(gain);
+      gain.connect(wkAudioCtx.destination);
+      osc.start(now + idx * 0.08);
+      osc.stop(now + idx * 0.08 + 0.14);
+    });
+  } catch {}
+}
+
+function getWkTarget() {
+  const mode = $("wchat-target-type")?.value || "OWNER";
+  if (mode === "OWNER") return { targetType: "OWNER", targetUid: "OWNER", targetName: "Owner Control Room", roomId: "control_room" };
+  if (mode === "ROOM") return { targetType: "ALL", targetUid: "ALL", targetName: "All Users", roomId: "control_room" };
+  const sel = $("wchat-target-user");
+  const uid = sel?.value || "ALL";
+  const name = sel?.options?.[sel.selectedIndex]?.text || "User";
+  return { targetType: "USER", targetUid: uid, targetName: name, roomId: "direct" };
+}
+
+function selectWalkieTarget(uid, name = "") {
+  if (!uid) return;
+  const typeSel = $("wchat-target-type");
+  const userSel = $("wchat-target-user");
+  if (!typeSel || !userSel) return;
+  typeSel.value = "USER";
+  userSel.classList.remove("hidden");
+  if (!Array.from(userSel.options).some((o) => o.value === uid)) {
+    const opt = document.createElement("option");
+    opt.value = uid;
+    opt.textContent = name || uid;
+    opt.style.color = "#0f172a";
+    userSel.appendChild(opt);
+  }
+  userSel.value = uid;
+  const lbl = userSel.options[userSel.selectedIndex]?.text || name || uid;
+  if ($("wchat-ptt-status")) $("wchat-ptt-status").textContent = `Target locked → ${lbl}`;
+  toast(`Walkie target: ${lbl}`, "success");
+}
+
+async function populateWalkieTargets() {
+  if (wkDirLoaded || !currentUser) return;
+  try {
+    const users = await loadDirectory();
+    const sel = $("wchat-target-user");
+    if (!sel) return;
+    sel.innerHTML = users
+      .filter((u) => u.uid !== currentUser.uid)
+      .map((u) => `<option value="${esc(u.uid)}" style="color:#0f172a">${esc(u.displayName || u.email || u.uid)}</option>`)
+      .join("") || `<option value="ALL" style="color:#0f172a">No other users yet</option>`;
+    wkDirLoaded = true;
+  } catch {}
+}
+
+async function upsertWebWalkieStatus({ isSpeaking, pingTargetUid = null, pingAtMs = null }) {
+  if (!currentUser) return;
+  const tgt = getWkTarget();
+  const payload = {
+    user_id: currentUser.uid,
+    display_name: myProfile?.displayName || currentUser.displayName || currentUser.email || currentUser.uid,
+    role: isVerifiedOwner ? "OWNER" : "USER",
+    room_id: tgt.roomId,
+    target_type: tgt.targetType,
+    target_uid: tgt.targetUid,
+    is_speaking: Boolean(isSpeaking),
+    updated_at_ms: Date.now(),
+  };
+  if (pingTargetUid != null) payload.ping_target_uid = pingTargetUid;
+  if (pingAtMs != null) payload.ping_at_ms = pingAtMs;
+  await fetch(`${SUPABASE_URL}/rest/v1/walkie_status?on_conflict=user_id`, {
+    method: "POST",
+    headers: { ...WK_HEADERS, "Content-Type": "application/json", Prefer: "resolution=merge-duplicates,return=minimal" },
+    body: JSON.stringify(payload),
+  }).catch(() => {});
+}
+
+function drainWkQueue() {
+  if (wkIsPlaying || !wkQueue.length) return;
+  const next = wkQueue.shift();
+  wkCurrentClip = next;
+  wkUnreadIds.delete(next.id);
+  wkIsPlaying = true;
+  renderWebWalkieClips(true);
+  const a = new Audio(next.audio_url);
+  wkCurrentAudio = a;
+  const done = () => {
+    if (wkCurrentAudio !== a) return;
+    wkCurrentAudio = null;
+    wkCurrentClip = null;
+    wkIsPlaying = false;
+    renderWebWalkieClips(true);
+    drainWkQueue();
+  };
+  a.onended = done;
+  a.onerror = done;
+  a.play().catch(() => {
+    toast("Tap 'Enable Auto-Play & Chime' to allow radio playback.", "error");
+    done();
+  });
+}
+
+function enqueueWkClip(clip, forceNow = false) {
+  if (!clip?.audio_url) return;
+  if (forceNow) {
+    wkQueue = wkQueue.filter((c) => c.id !== clip.id);
+    wkQueue.unshift(clip);
+    if (wkCurrentAudio) {
+      try { wkCurrentAudio.pause(); wkCurrentAudio.src = ""; } catch {}
+      wkCurrentAudio = null;
+      wkIsPlaying = false;
+      wkCurrentClip = null;
+    }
+  } else if (wkCurrentClip?.id === clip.id || wkQueue.some((c) => c.id === clip.id)) {
+    return;
+  } else {
+    wkQueue.push(clip);
+  }
+  drainWkQueue();
+}
+
+function renderWebWalkieClips(force = false) {
+  const el = $("wchat-clips-list");
+  if (!el) return;
+  const anyInline = Array.from(el.querySelectorAll("audio")).some((a) => !a.paused && !a.ended);
+  const filtered = wkClips.filter((c) => {
+    if (isVerifiedOwner) return true;
+    return c.sender_uid === currentUser?.uid || c.target_uid === "ALL" || c.target_uid === currentUser?.uid || c.room_id === "control_room";
+  });
+  const key = `${wkCurrentClip?.id || ""}|${filtered.map((c) => c.id).join(",")}|${[...wkUnreadIds].join(",")}`;
+  if (!force && (anyInline || key === wkLastClipKey)) return;
+  wkLastClipKey = key;
+
+  if (!filtered.length) {
+    el.innerHTML = `<div style="padding:18px;text-align:center;color:var(--muted);font-size:13px">No voice transmissions yet. Tap the microphone button above to speak!</div>`;
+    return;
+  }
+  el.innerHTML = filtered.slice(0, 30).map((c) => {
+    const isPlaying = wkCurrentClip?.id === c.id;
+    const isUnread = wkUnreadIds.has(c.id);
+    const dur = Math.max(1, Math.round((Number(c.duration_ms) || 1000) / 1000));
+    const ts = c.created_at_ms ? new Date(Number(c.created_at_ms)).toLocaleString([], { dateStyle: "short", timeStyle: "short" }) : "";
+    const roleBadge = c.sender_role === "OWNER"
+      ? `<span style="background:#0b4447;color:#fff;font-size:9.5px;padding:2px 6px;border-radius:99px;font-weight:800">OWNER</span>`
+      : `<span style="background:var(--cyan-soft);color:var(--teal-dark);font-size:9.5px;padding:2px 6px;border-radius:99px;font-weight:800">USER</span>`;
+    return `
+      <div class="wk-clip-card ${isPlaying ? "playing" : isUnread ? "unread" : ""}">
+        <div style="flex:1;min-width:180px">
+          <div style="font-weight:700;font-size:13px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            ${isPlaying ? "▶" : isUnread ? `<span style="color:#ef4444">●</span>` : ""}
+            ${roleBadge} ${esc(c.sender_name || c.sender_uid)} <span style="color:var(--muted)">→</span> ${esc(c.target_name || c.target_uid)}
+          </div>
+          <div style="font-size:11px;color:var(--muted);margin-top:2px">${dur}s • ${esc(ts)}</div>
+        </div>
+        <audio controls preload="none" src="${esc(c.audio_url)}" style="height:32px;max-width:210px"></audio>
+        <div style="display:flex;gap:6px">
+          <button type="button" class="btn btn-ghost" data-wk-play="${esc(c.id)}" style="padding:5px 9px;font-size:11.5px">▶ Queue</button>
+          ${c.sender_uid !== currentUser?.uid ? `<button type="button" class="btn btn-primary" data-wk-reply="${esc(c.sender_uid)}" data-wk-rname="${esc(c.sender_name || c.sender_uid)}" style="padding:5px 9px;font-size:11.5px">↩ Reply</button>` : ""}
+        </div>
+      </div>
+    `;
+  }).join("");
+  el.querySelectorAll("[data-wk-play]").forEach((b) => {
+    b.onclick = () => {
+      const clip = wkClips.find((x) => x.id === b.dataset.wkPlay);
+      if (clip) enqueueWkClip(clip, true);
+    };
+  });
+  el.querySelectorAll("[data-wk-reply]").forEach((b) => {
+    b.onclick = () => selectWalkieTarget(b.dataset.wkReply, b.dataset.wkRname);
+  });
+}
+
+async function pollWebWalkie() {
+  if (!currentUser) return;
+  const syncEl = $("wchat-sync-label");
+  const disabledNote = $("wchat-disabled-note");
+  const pttBtn = $("wchat-ptt-btn");
+  const off = settings.walkieEnabled === false && !isVerifiedOwner;
+  if (disabledNote) disabledNote.classList.toggle("hidden", !off);
+  if (pttBtn) pttBtn.disabled = off;
+
+  try {
+    const [stRes, clRes] = await Promise.all([
+      fetch(`${SUPABASE_URL}/rest/v1/walkie_status?order=updated_at_ms.desc&limit=40`, { headers: WK_HEADERS }),
+      fetch(`${SUPABASE_URL}/rest/v1/walkie_clips?order=created_at_ms.desc&limit=40`, { headers: WK_HEADERS }),
+    ]);
+    if (!stRes.ok || !clRes.ok) throw new Error(`HTTP ${stRes.status}/${clRes.status}`);
+    const [sts, cls] = await Promise.all([stRes.json(), clRes.json()]);
+    wkStatuses = Array.isArray(sts) ? sts : [];
+    const now = Date.now();
+    const liveSpeakers = wkStatuses.filter((s) => s.is_speaking && (now - Number(s.updated_at_ms || 0)) < 16000 && s.user_id !== currentUser.uid);
+
+    const railDot = $("walkie-dot");
+    const livePill = $("wchat-live-pill");
+    const spBanner = $("wchat-speaker-banner");
+    if (railDot) {
+      railDot.classList.toggle("hidden", !liveSpeakers.length);
+      railDot.classList.toggle("speaking", liveSpeakers.length > 0);
+    }
+    if (livePill && spBanner) {
+      if (liveSpeakers.length) {
+        const sp = liveSpeakers[0];
+        livePill.classList.add("on-air");
+        livePill.textContent = `● LIVE ON AIR`;
+        spBanner.textContent = `${sp.display_name || sp.user_id} is speaking right now → ${sp.target_uid || "ALL"}`;
+      } else {
+        livePill.classList.remove("on-air");
+        livePill.textContent = "STANDBY";
+        spBanner.textContent = "Live HTTPS Push-to-Talk synced with Android & Owner Control Room.";
+      }
+    }
+
+    if (Array.isArray(cls)) {
+      if (!wkPrimed) {
+        wkSeenIds = new Set(cls.map((c) => c.id));
+        wkPrimed = true;
+      } else {
+        const fresh = cls
+          .filter((c) => !wkSeenIds.has(c.id) && c.sender_uid !== currentUser.uid)
+          .filter((c) => isVerifiedOwner || c.target_uid === "ALL" || c.target_uid === currentUser.uid || c.room_id === "control_room")
+          .sort((a, b) => Number(a.created_at_ms || 0) - Number(b.created_at_ms || 0));
+        if (fresh.length) {
+          fresh.forEach((c) => {
+            wkUnreadIds.add(c.id);
+            wkSeenIds.add(c.id);
+            if (wkAudioUnlocked) enqueueWkClip(c, false);
+          });
+          wkChime("clip");
+          const newest = fresh[fresh.length - 1];
+          toast(`📻 ${fresh.length} new Walkie clip(s) from ${newest.sender_name || "User"}`, "success");
+          showDesktopNotif("CodeBihin Walkie-Talkie", `Voice clip from ${newest.sender_name || "User"}`);
+        }
+        cls.forEach((c) => wkSeenIds.add(c.id));
+      }
+      wkClips = cls;
+      if (activeTab === "walkie") {
+        renderList();
+        renderWebWalkieClips();
+      }
+    }
+    if (syncEl) syncEl.textContent = `Live • ${new Date().toLocaleTimeString()}`;
+  } catch (err) {
+    if (syncEl) syncEl.textContent = `Reconnecting… (${err.message})`;
+  }
+}
+
+function startWebWalkiePolling() {
+  if (wkPollTimer) return;
+  pollWebWalkie();
+  wkPollTimer = setInterval(pollWebWalkie, 5000);
+}
+
+if ($("wchat-target-type")) {
+  $("wchat-target-type").onchange = (e) => {
+    $("wchat-target-user")?.classList.toggle("hidden", e.target.value !== "USER");
+    if (e.target.value === "USER") populateWalkieTargets();
+  };
+}
+if ($("wchat-enable-audio-btn")) {
+  $("wchat-enable-audio-btn").onclick = () => {
+    wkAudioUnlocked = true;
+    wkChime("live");
+    $("wchat-enable-audio-btn").textContent = "✓ Auto-Play Ready";
+    toast("Walkie-Talkie audio & chimes enabled!", "success");
+  };
+}
+if ($("wchat-ping-btn")) {
+  $("wchat-ping-btn").onclick = async () => {
+    const tgt = getWkTarget();
+    await upsertWebWalkieStatus({ isSpeaking: false, pingTargetUid: tgt.targetUid, pingAtMs: Date.now() });
+    toast(`Ping alert sent to ${tgt.targetName}!`, "success");
+  };
+}
+if ($("wchat-ptt-btn")) {
+  $("wchat-ptt-btn").onclick = async () => {
+    const btn = $("wchat-ptt-btn");
+    const lbl = $("wchat-ptt-label");
+    const stEl = $("wchat-ptt-status");
+    if (settings.walkieEnabled === false && !isVerifiedOwner) {
+      toast("Walkie-Talkie is currently disabled by Owner.", "error");
+      return;
+    }
+    const acct = String(myProfile?.accountStatus || "APPROVED").toUpperCase();
+    if (!isVerifiedOwner && acct !== "APPROVED") {
+      toast(`Your account is ${acct}. Walkie-Talkie unavailable.`, "error");
+      return;
+    }
+    if (!wkRecording) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+          ? "audio/webm;codecs=opus"
+          : (MediaRecorder.isTypeSupported("audio/mp4") ? "audio/mp4" : "");
+        wkChunks = [];
+        wkRecorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+        wkRecorder.ondataavailable = (ev) => { if (ev.data.size > 0) wkChunks.push(ev.data); };
+        wkRecorder.onstop = async () => {
+          stream.getTracks().forEach((t) => t.stop());
+          const durationMs = Math.max(300, Date.now() - wkRecStartMs);
+          await upsertWebWalkieStatus({ isSpeaking: false });
+          if (!wkChunks.length) { stEl.textContent = "Recording too short."; return; }
+          const ext = (wkRecorder.mimeType || "").includes("mp4") ? "m4a" : "webm";
+          const file = new File(
+            [new Blob(wkChunks, { type: wkRecorder.mimeType || "audio/webm" })],
+            `web_ptt_${Date.now()}.${ext}`,
+            { type: wkRecorder.mimeType || "audio/webm" }
+          );
+          const tgt = getWkTarget();
+          stEl.textContent = "Uploading transmission…";
+          try {
+            const up = await uploadToSupabase("chat-media", `walkie/${tgt.roomId}`, file);
+            const ins = await fetch(`${SUPABASE_URL}/rest/v1/walkie_clips`, {
+              method: "POST",
+              headers: { ...WK_HEADERS, "Content-Type": "application/json", Prefer: "return=minimal" },
+              body: JSON.stringify({
+                room_id: tgt.roomId,
+                sender_uid: currentUser.uid,
+                sender_name: myProfile?.displayName || currentUser.displayName || currentUser.email || currentUser.uid,
+                sender_role: isVerifiedOwner ? "OWNER" : "USER",
+                target_type: tgt.targetType,
+                target_uid: tgt.targetUid,
+                target_name: tgt.targetName,
+                audio_url: up.publicUrl,
+                duration_ms: durationMs,
+                created_at_ms: Date.now(),
+              }),
+            });
+            if (!ins.ok) throw new Error(`HTTP ${ins.status}`);
+            stEl.textContent = `✓ Sent to ${tgt.targetName}!`;
+            pollWebWalkie();
+          } catch (err) {
+            stEl.textContent = `Send failed: ${err.message}`;
+            toast(`Walkie send failed: ${err.message}`, "error");
+          }
+        };
+        wkRecStartMs = Date.now();
+        wkRecording = true;
+        wkRecorder.start();
+        btn.classList.add("recording");
+        lbl.textContent = "TAP TO SEND";
+        stEl.textContent = "🔴 LIVE — Speaking now…";
+        upsertWebWalkieStatus({ isSpeaking: true });
+      } catch (err) {
+        toast(`Microphone permission needed: ${err.message}`, "error");
+      }
+    } else {
+      wkRecording = false;
+      btn.classList.remove("recording");
+      lbl.textContent = "TAP TO SPEAK";
+      stEl.textContent = "Finalizing…";
+      try { wkRecorder?.stop(); } catch {}
+    }
+  };
+}
+
