@@ -51,17 +51,29 @@ async function loadReleaseHistory() {
         readyEl.innerHTML = readyList.map((r) => {
           const mb = r.file_size_bytes ? `${(Number(r.file_size_bytes) / 1048576).toFixed(1)} MB` : "";
           const parts = Array.isArray(r.changed_parts) ? r.changed_parts.join(", ") : "";
+          const patches = Array.isArray(r.patches) ? r.patches : [];
+          const p0 = patches[0];
+          const deltaBadge = p0 && p0.patch_size_bytes
+            ? `<span style="background:#0f766e;color:#fef08a;font-size:10.5px;font-weight:800;padding:2px 8px;border-radius:999px">⚡ Delta ${(Number(p0.patch_size_bytes) / 1048576).toFixed(2)} MB (${Math.round(Number(p0.saved_pct || 0))}% saved)</span>`
+            : "";
+          const changedFiles = Array.isArray(r.changed_files) ? r.changed_files : [];
+          const filesNote = changedFiles.length
+            ? `<div style="font-size:10.5px;color:#ccfbf1;margin-top:3px">Changed files (${changedFiles.length}${r.unchanged_entries_count ? ` • ${Number(r.unchanged_entries_count)} kept on device` : ""}): ${escapeHtml(changedFiles.slice(0, 6).join(", "))}${changedFiles.length > 6 ? "…" : ""}</div>`
+            : "";
           return `
             <div style="background:rgba(25,181,175,0.22);border:1.5px solid #2dd4bf;border-radius:14px;padding:12px 14px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
               <div style="flex:1;min-width:220px">
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
                   <span style="background:#fde047;color:#111827;font-size:10px;font-weight:900;padding:2px 8px;border-radius:999px">NEW VERSION READY</span>
                   <strong style="color:#fff;font-size:14.5px">${escapeHtml(r.version_label)} (Build ${Number(r.apk_version_code || 0)})</strong>
-                  ${mb ? `<span style="color:#99f6e4;font-size:11.5px;font-weight:700">${mb}</span>` : ""}
+                  ${mb ? `<span style="color:#99f6e4;font-size:11.5px;font-weight:700">${mb} full</span>` : ""}
+                  ${deltaBadge}
                   <span style="color:#cbd5e1;font-size:11px">• Source: ${escapeHtml(r.source || "ANTIGRAVITY")}</span>
                 </div>
                 <div style="color:#e6f6f6;font-size:12px;margin-top:4px">${escapeHtml(r.change_summary || parts || "New compiled APK ready to roll out.")}</div>
+                ${filesNote}
                 ${r.apk_url ? `<div style="font-size:10.5px;color:#99f6e4;margin-top:3px;word-break:break-all">Direct APK: <a href="${escapeHtml(r.apk_url)}" target="_blank" rel="noopener" style="color:#5eead4">${escapeHtml(r.apk_url)}</a></div>` : ""}
+                <div style="font-size:10.5px;color:#94a3b8;margin-top:2px">Users on the matching base version download ONLY the changed-file patch; older versions auto-download the full APK.</div>
                 <label style="display:inline-flex;align-items:center;gap:6px;margin-top:6px;font-size:11.5px;color:#fde68a;cursor:pointer;font-weight:700">
                   <input type="checkbox" data-mand-rel="${escapeHtml(r.id)}" ${r.mandatory ? "checked" : ""} />
                   Mandatory update (freeze older APK users until updated)
@@ -116,12 +128,17 @@ async function loadReleaseHistory() {
         ${publishedList.slice(0, 5).map((r) => {
           const mode = r.apk_url ? `APK In-Place (code ${r.apk_version_code || "?"})` : "Live OTA (No Install)";
           const parts = Array.isArray(r.changed_parts) ? r.changed_parts.join(", ") : "";
+          const patches = Array.isArray(r.patches) ? r.patches : [];
+          const p0 = patches[0];
+          const deltaTxt = p0 && p0.patch_size_bytes
+            ? ` • ⚡ Delta ${(Number(p0.patch_size_bytes) / 1048576).toFixed(2)} MB (${Math.round(Number(p0.saved_pct || 0))}% saved)`
+            : "";
           return `
             <div style="background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);border-radius:10px;padding:8px 10px;font-size:12px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap">
               <div>
                 <strong style="color:#fff">${escapeHtml(r.version_label)}</strong>
                 <span style="color:#5eead4;font-weight:700;margin-left:6px">${Number(r.changes_count || 1)} change(s)</span>
-                <span style="color:#94a3b8;margin-left:6px">• ${escapeHtml(mode)}</span>
+                <span style="color:#94a3b8;margin-left:6px">• ${escapeHtml(mode)}${escapeHtml(deltaTxt)}</span>
                 <div style="color:#cbd5e1;font-size:11.5px;margin-top:2px">${escapeHtml(r.change_summary || parts)}</div>
               </div>
               <div style="color:#8ec5c3;font-size:11px;white-space:nowrap">${new Date(Number(r.published_at_ms || Date.now())).toLocaleString("en-IN")}</div>
