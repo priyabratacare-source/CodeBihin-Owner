@@ -1,7 +1,9 @@
 import { collection, query, limit, getDocs } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { db, requireOwnerSession } from "../auth-guard.js";
 import { getDashboardStats } from "../owner-api.js";
-import { renderShell, escapeHtml, formatDate, showToast } from "../layout.js";
+import { renderShell, escapeHtml, formatDate, showToast, beginBgSync, endBgSync } from "../layout.js";
+
+renderShell("Security & Audit Logs", sessionStorage.getItem("cb_owner_email") || "Verifying owner…", { skipBadges: true });
 
 let allLogs = [];
 
@@ -32,6 +34,7 @@ function renderLogs() {
 (async () => {
   const user = await requireOwnerSession();
   renderShell("Security & Audit Logs", user.email);
+  beginBgSync("Loading audit logs…");
   const [stats, logsSnap] = await Promise.all([
     getDashboardStats(),
     getDocs(query(collection(db, "adminLogs"), limit(250))),
@@ -49,4 +52,5 @@ function renderLogs() {
   allLogs.sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
   document.getElementById("log-filter").oninput = renderLogs;
   renderLogs();
-})().catch((e) => showToast(e.message, "error"));
+  endBgSync();
+})().catch((e) => { endBgSync("Sync error", true); showToast(e.message, "error"); });

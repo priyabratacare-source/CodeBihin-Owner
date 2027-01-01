@@ -11,7 +11,9 @@ import {
   serverTimestamp,
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { db, requireOwnerSession, writeAuditLog } from "../auth-guard.js";
-import { renderShell, showToast, escapeHtml, formatDate } from "../layout.js";
+import { renderShell, showToast, escapeHtml, formatDate, beginBgSync, endBgSync } from "../layout.js";
+
+renderShell("Live UI Studio (CB-LUCS)", sessionStorage.getItem("cb_owner_email") || "Verifying owner…", { skipBadges: true });
 
 const $ = (id) => document.getElementById(id);
 let currentUser = null;
@@ -188,6 +190,7 @@ async function loadVersions() {
     el.addEventListener("change", updatePreview);
   });
 
+  beginBgSync("Loading UI config…");
   const activeSnap = await getDoc(doc(db, "uiConfigs", "active"));
   if (activeSnap.exists()) {
     currentVersion = activeSnap.data().version || 1;
@@ -196,6 +199,7 @@ async function loadVersions() {
     updatePreview();
   }
   await loadVersions();
+  endBgSync();
 
   $("btn-save-draft").onclick = async () => {
     try {
@@ -263,4 +267,4 @@ async function loadVersions() {
       showToast(`Implemented v${nextVer} (${changedParts.length} change(s)) LIVE & notified all users!`, "success");
     } catch (e) { showToast(e.message, "error"); }
   };
-})().catch((e) => showToast(e.message, "error"));
+})().catch((e) => { endBgSync("Sync error", true); showToast(e.message, "error"); });

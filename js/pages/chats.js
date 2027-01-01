@@ -1,7 +1,9 @@
 import { collection, query, limit, getDocs } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { db, requireOwnerSession } from "../auth-guard.js";
 import { clearConversation, deleteConversation } from "../owner-api.js";
-import { renderShell, escapeHtml, formatDate, showToast, confirmDialog } from "../layout.js";
+import { renderShell, escapeHtml, formatDate, showToast, confirmDialog, beginBgSync, endBgSync } from "../layout.js";
+
+renderShell("Chat Management", sessionStorage.getItem("cb_owner_email") || "Verifying owner…", { skipBadges: true });
 
 async function loadData() {
   const snap = await getDocs(query(collection(db, "conversations"), limit(150)));
@@ -52,5 +54,7 @@ async function loadData() {
 (async () => {
   const user = await requireOwnerSession();
   renderShell("Chat Management", user.email);
-  await loadData();
-})().catch((e) => showToast(e.message, "error"));
+  beginBgSync("Loading chats…");
+  try { await loadData(); endBgSync(); }
+  catch (e) { endBgSync("Sync error", true); showToast(e.message, "error"); }
+})().catch((e) => { endBgSync("Auth error", true); showToast(e.message, "error"); });

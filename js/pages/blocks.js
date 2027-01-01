@@ -1,7 +1,9 @@
 import { collection, query, limit, getDocs } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { db, requireOwnerSession } from "../auth-guard.js";
 import { blockAccount, unblockAccount, suspendAccount } from "../owner-api.js";
-import { renderShell, escapeHtml, formatDate, showToast, confirmDialog } from "../layout.js";
+import { renderShell, escapeHtml, formatDate, showToast, confirmDialog, beginBgSync, endBgSync } from "../layout.js";
+
+renderShell("Account Block Management", sessionStorage.getItem("cb_owner_email") || "Verifying owner…", { skipBadges: true });
 
 async function loadData() {
   const [blocksSnap, usersSnap] = await Promise.all([
@@ -67,12 +69,16 @@ async function loadData() {
     const reason = document.getElementById("block-reason").value.trim();
     if (!targetUid) { showToast("Select a user first.", "error"); return; }
     try {
+      beginBgSync("Updating account…");
       if (action === "SUSPEND") await suspendAccount(targetUid, reason || "Suspended by owner.");
       else await blockAccount(targetUid, reason || "Blocked by owner.");
       document.getElementById("block-reason").value = "";
       showToast(`Account ${action === "SUSPEND" ? "suspended" : "blocked"}.`, "success");
-      loadData();
-    } catch (e) { showToast(e.message, "error"); }
+      await loadData();
+      endBgSync("Saved");
+    } catch (e) { endBgSync("Error", true); showToast(e.message, "error"); }
   };
-  await loadData();
-})().catch((e) => showToast(e.message, "error"));
+  beginBgSync("Loading blocks…");
+  try { await loadData(); endBgSync(); }
+  catch (e) { endBgSync("Sync error", true); showToast(e.message, "error"); }
+})().catch((e) => { endBgSync("Auth error", true); showToast(e.message, "error"); });

@@ -1,7 +1,9 @@
 import { collection, query, limit, getDocs } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { db, requireOwnerSession } from "../auth-guard.js";
 import { approveRegistration, rejectRegistration } from "../owner-api.js";
-import { renderShell, escapeHtml, formatDate, showToast, confirmDialog } from "../layout.js";
+import { renderShell, escapeHtml, formatDate, showToast, confirmDialog, beginBgSync, endBgSync } from "../layout.js";
+
+renderShell("Registration Requests", sessionStorage.getItem("cb_owner_email") || "Verifying owner…", { skipBadges: true });
 
 let allRows = [];
 
@@ -65,5 +67,7 @@ async function loadData() {
   renderShell("Registration Requests", user.email);
   document.getElementById("search-input").oninput = render;
   document.getElementById("status-filter").onchange = render;
-  await loadData();
-})().catch((e) => showToast(e.message, "error"));
+  beginBgSync("Loading requests…");
+  try { await loadData(); endBgSync(); }
+  catch (e) { endBgSync("Sync error", true); showToast(e.message, "error"); }
+})().catch((e) => { endBgSync("Auth error", true); showToast(e.message, "error"); });

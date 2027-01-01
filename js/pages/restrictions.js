@@ -1,7 +1,9 @@
 import { collection, query, limit, getDocs } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { db, requireOwnerSession } from "../auth-guard.js";
 import { createContactRestriction, removeContactRestriction } from "../owner-api.js";
-import { renderShell, escapeHtml, formatDate, showToast, confirmDialog } from "../layout.js";
+import { renderShell, escapeHtml, formatDate, showToast, confirmDialog, beginBgSync, endBgSync } from "../layout.js";
+
+renderShell("User Contact Restrictions", sessionStorage.getItem("cb_owner_email") || "Verifying owner…", { skipBadges: true });
 
 async function loadData() {
   const [resSnap, usersSnap] = await Promise.all([
@@ -54,11 +56,15 @@ async function loadData() {
     const userBUid = document.getElementById("user-b-select").value;
     const reason = document.getElementById("restriction-reason").value.trim();
     try {
+      beginBgSync("Saving restriction…");
       await createContactRestriction(userAUid, userBUid, reason);
       document.getElementById("restriction-reason").value = "";
       showToast("Mutual contact restriction applied.", "success");
-      loadData();
-    } catch (e) { showToast(e.message, "error"); }
+      await loadData();
+      endBgSync("Saved");
+    } catch (e) { endBgSync("Error", true); showToast(e.message, "error"); }
   };
-  await loadData();
-})().catch((e) => showToast(e.message, "error"));
+  beginBgSync("Loading restrictions…");
+  try { await loadData(); endBgSync(); }
+  catch (e) { endBgSync("Sync error", true); showToast(e.message, "error"); }
+})().catch((e) => { endBgSync("Auth error", true); showToast(e.message, "error"); });

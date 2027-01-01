@@ -1,7 +1,9 @@
 import { collection, query, limit, getDocs } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { db, requireOwnerSession } from "../auth-guard.js";
 import { replySupportTicket, updateTicketStatus } from "../owner-api.js";
-import { renderShell, escapeHtml, formatDate, showToast } from "../layout.js";
+import { renderShell, escapeHtml, formatDate, showToast, beginBgSync, endBgSync } from "../layout.js";
+
+renderShell("Support Inbox", sessionStorage.getItem("cb_owner_email") || "Verifying owner…", { skipBadges: true });
 
 let tickets = [];
 let selectedId = null;
@@ -104,5 +106,7 @@ async function loadTickets() {
   const user = await requireOwnerSession();
   renderShell("Support Inbox", user.email);
   document.getElementById("ticket-filter").onchange = renderList;
-  await loadTickets();
-})().catch((e) => showToast(e.message, "error"));
+  beginBgSync("Loading tickets…");
+  try { await loadTickets(); endBgSync(); }
+  catch (e) { endBgSync("Sync error", true); showToast(e.message, "error"); }
+})().catch((e) => { endBgSync("Auth error", true); showToast(e.message, "error"); });

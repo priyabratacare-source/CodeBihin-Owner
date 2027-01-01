@@ -1,7 +1,9 @@
 import { doc, getDoc } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { db, requireOwnerSession } from "../auth-guard.js";
 import { updateSystemSettings } from "../owner-api.js";
-import { renderShell, showToast } from "../layout.js";
+import { renderShell, showToast, beginBgSync, endBgSync } from "../layout.js";
+
+renderShell("System Settings", sessionStorage.getItem("cb_owner_email") || "Verifying owner…", { skipBadges: true });
 
 const KEYS = [
   "requireApproval",
@@ -51,6 +53,7 @@ async function persistSettings(label = "System settings saved.") {
 (async () => {
   const user = await requireOwnerSession();
   renderShell("System Settings", user.email);
+  beginBgSync("Loading settings…");
 
   const snap = await getDoc(doc(db, "systemSettings", "global"));
   const data = snap.exists() ? snap.data() : {};
@@ -86,4 +89,5 @@ async function persistSettings(label = "System settings saved.") {
   });
 
   document.getElementById("save-settings-btn").onclick = () => persistSettings("All live app settings saved & logged.");
-})().catch((e) => showToast(e.message, "error"));
+  endBgSync();
+})().catch((e) => { endBgSync("Sync error", true); showToast(e.message, "error"); });

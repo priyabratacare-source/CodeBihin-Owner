@@ -15,11 +15,18 @@
     <div class="main-area">
       <header class="topbar" id="topbar"></header>
       <main class="content">
+        <div class="kpi-grid" id="loc-kpis">
+          <div class="kpi-card"><div class="label">Tracked Devices</div><div class="value" id="kpi-loc-total">—</div></div>
+          <div class="kpi-card success"><div class="label">Online Now</div><div class="value" id="kpi-loc-online">—</div></div>
+          <div class="kpi-card accent"><div class="label">GPS Located</div><div class="value" id="kpi-loc-gps">—</div></div>
+          <div class="kpi-card warn"><div class="label">Active Live Shares</div><div class="value" id="kpi-loc-shares">—</div></div>
+        </div>
+
         <div class="card" style="margin-bottom:16px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
           <div>
             <h2 style="margin:0;font-size:17px">CodeBihin Internal Location Tracking &amp; Tools</h2>
             <div style="font-size:12px;color:var(--text-secondary)">
-              Track user &amp; device locations, measure distance from your Owner location, and filter nearby devices.
+              Track user &amp; device locations, inspect APK versions, measure distance from you, and share live locations.
             </div>
           </div>
           <div class="btn-group">
@@ -30,10 +37,10 @@
           </div>
         </div>
 
-        <div class="card" style="margin-bottom:16px;display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;align-items:end">
+        <div class="card" style="margin-bottom:16px;display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;align-items:end">
           <div class="form-field" style="margin:0">
             <label>Search Name / Device Info</label>
-            <input id="loc-search" class="input" placeholder="Name, UID, device..." />
+            <input id="loc-search" class="input" placeholder="Name, UID, device, v2.8.3…" />
           </div>
           <div class="form-field" style="margin:0">
             <label>Nearby Radius (from Owner)</label>
@@ -62,8 +69,8 @@
               <option value="LOCATED">With GPS Location</option>
             </select>
           </div>
-          <div id="owner-loc-pill" style="font-size:12px;color:var(--text-secondary);padding:8px 10px;background:#f8fafc;border-radius:10px;border:1px solid var(--border)">
-            Owner Location: <strong>Not set</strong> • <span id="loc-load-ms">Ready</span>
+          <div id="owner-loc-pill" style="font-size:12px;color:var(--text-secondary);padding:9px 12px;background:#f8fafc;border-radius:10px;border:1px solid var(--border)">
+            Owner Location: <strong>Not set</strong> • <span id="loc-load-ms">Syncing…</span>
           </div>
         </div>
 
@@ -90,14 +97,15 @@
         <div id="loc-error-banner" class="card" style="display:none;margin-bottom:16px;border:1px solid #ef4444;background:#fef2f2;color:#991b1b;font-size:13px"></div>
 
         <div class="card" style="padding:0;overflow:hidden;margin-bottom:16px;background:#f1f5f9">
-          <div id="map" style="height:440px;width:100%;display:flex;align-items:center;justify-content:center;color:#64748b;font-size:13px">Loading interactive map…</div>
+          <div id="map" style="height:440px;width:100%;display:block;position:relative;z-index:1"></div>
         </div>
 
         <div class="card" style="margin-bottom:16px">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap">
             <h3 style="margin:0;font-size:15px">Tracked Users &amp; Nearby Devices (<span id="loc-count">0</span>)</h3>
+            <span id="loc-inline-sync" style="font-size:11.5px;color:var(--primary-dark);font-weight:700"></span>
           </div>
-          <div id="loc-list" style="font-size:13px;color:var(--text-secondary)">Loading…</div>
+          <div id="loc-list" style="font-size:13px;color:var(--text-secondary)">Fetching devices in background…</div>
         </div>
 
         <div class="card">

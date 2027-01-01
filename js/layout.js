@@ -329,15 +329,47 @@ function startControlRoomWatcher() {
   __cbAlertTimer = setInterval(pollControlRoomSignals, 3000);
 }
 
+let __cbSyncActiveCount = 0;
+
+export function beginBgSync(label = "Syncing in background…") {
+  __cbSyncActiveCount++;
+  const bar = document.getElementById("cb-sync-bar");
+  const pill = document.getElementById("topbar-sync-pill");
+  if (bar) bar.classList.add("active");
+  if (pill) {
+    pill.className = "cb-sync-pill syncing";
+    pill.innerHTML = `<span class="s-spin"></span><span>${escapeHtml(label)}</span>`;
+  }
+}
+
+export function endBgSync(label = "", isError = false) {
+  __cbSyncActiveCount = Math.max(0, __cbSyncActiveCount - 1);
+  if (__cbSyncActiveCount > 0 && !isError) return;
+  const bar = document.getElementById("cb-sync-bar");
+  const pill = document.getElementById("topbar-sync-pill");
+  if (bar) bar.classList.remove("active");
+  if (pill) {
+    const timeStr = new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
+    pill.className = isError ? "cb-sync-pill err" : "cb-sync-pill ok";
+    pill.innerHTML = isError
+      ? `<span>⚠ ${escapeHtml(label || "Sync issue")}</span>`
+      : `<span>✓ ${escapeHtml(label || `Synced ${timeStr}`)}</span>`;
+  }
+}
+
 function applyBadges(stats) {
   if (!stats) return;
   __cbLastStats = stats;
   ["pendingRegistrations", "blockedAccounts", "openSupportTickets", "scheduledNotifications"].forEach((k) => {
     const el = document.getElementById(`badge-${k}`);
-    if (el && Number(stats?.[k]) > 0) {
-      el.textContent = fmtBadge(stats[k]);
+    if (!el) return;
+    const count = Number(stats?.[k]) || 0;
+    if (count > 0) {
+      el.textContent = fmtBadge(count);
       el.style.display = "inline-flex";
-      if (k === "pendingRegistrations" || k === "scheduledNotifications") el.classList.add("warn");
+      el.classList.toggle("warn", k === "pendingRegistrations" || k === "scheduledNotifications");
+    } else {
+      el.style.display = "none";
     }
   });
   paintAlertUi();
@@ -353,6 +385,25 @@ export function renderShell(pageTitle, ownerEmail, options = {}) {
     const path = window.location.pathname.split("/").pop() || "dashboard.html";
     const sidebar = document.getElementById("sidebar");
     const topbar = document.getElementById("topbar");
+
+    if (!document.getElementById("cb-sync-bar")) {
+      const syncBar = document.createElement("div");
+      syncBar.id = "cb-sync-bar";
+      syncBar.className = "cb-sync-bar";
+      document.body.appendChild(syncBar);
+    }
+
+    let sbBackdrop = document.getElementById("cb-sidebar-backdrop");
+    if (!sbBackdrop && sidebar) {
+      sbBackdrop = document.createElement("div");
+      sbBackdrop.id = "cb-sidebar-backdrop";
+      sbBackdrop.className = "cb-sidebar-backdrop";
+      sbBackdrop.onclick = () => {
+        sidebar.classList.remove("open");
+        sbBackdrop.classList.remove("open");
+      };
+      document.body.appendChild(sbBackdrop);
+    }
 
     if (sidebar) {
       const navHtml = NAV_ITEMS.map((item) => {
@@ -374,13 +425,19 @@ export function renderShell(pageTitle, ownerEmail, options = {}) {
         <div class="sidebar-footer">
           <div class="owner-chip">
             <div class="email" title="${escapeHtml(resolvedEmail)}">${escapeHtml(resolvedEmail)}</div>
-            <div class="role">Verified Owner</div>
+            <div class="role">${resolvedEmail.includes("@") ? "Verified Owner" : "Checking session…"}</div>
           </div>
           <button class="btn btn-sm" id="logout-btn">Sign Out</button>
         </div>
       `;
       const logoutBtn = document.getElementById("logout-btn");
       if (logoutBtn) logoutBtn.onclick = () => signOutOwner();
+      sidebar.querySelectorAll("a.nav-link").forEach((a) => {
+        a.addEventListener("click", () => {
+          sidebar.classList.remove("open");
+          sbBackdrop?.classList.remove("open");
+        });
+      });
     }
 
     if (topbar) {
@@ -388,8 +445,11 @@ export function renderShell(pageTitle, ownerEmail, options = {}) {
       const shortName = resolvedEmail.includes("@") ? resolvedEmail.split("@")[0] : resolvedEmail;
       topbar.innerHTML = `
         <div class="topbar-title">
-          <button class="menu-btn" id="menu-toggle" aria-label="Menu">☰</button>
+          <button class="menu-btn" id="menu-toggle" aria-label="Open menu">☰</button>
           <h1>${escapeHtml(pageTitle)}</h1>
+          <span id="topbar-sync-pill" class="cb-sync-pill ${options.skipBadges ? "syncing" : "ok"}">
+            ${options.skipBadges ? `<span class="s-spin"></span><span>Loading…</span>` : `<span>✓ Ready</span>`}
+          </span>
         </div>
         <form class="topbar-search" onsubmit="const q=this.querySelector('input').value.trim(); if(q) location.href='users.html?q='+encodeURIComponent(q); return false;">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#647b82" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
@@ -416,7 +476,12 @@ export function renderShell(pageTitle, ownerEmail, options = {}) {
         </div>
       `;
       const toggleBtn = document.getElementById("menu-toggle");
-      if (toggleBtn) toggleBtn.onclick = () => sidebar?.classList.toggle("open");
+      if (toggleBtn) {
+        toggleBtn.onclick = () => {
+          const isOpen = sidebar?.classList.toggle("open");
+          sbBackdrop?.classList.toggle("open", Boolean(isOpen));
+        };
+      }
 
       // Mount notification drawer once
       let drawer = document.getElementById("cb-notif-drawer");
@@ -472,10 +537,14 @@ export function renderShell(pageTitle, ownerEmail, options = {}) {
 
     // Hydrate live sidebar badge counts in background (non-blocking)
     if (!options.skipBadges) {
+      beginBgSync("Syncing live data…");
       getDashboardStats().then((stats) => {
         try { sessionStorage.setItem("cb_owner_badges", JSON.stringify(stats)); } catch {}
         applyBadges(stats);
-      }).catch(() => {});
+        endBgSync();
+      }).catch(() => {
+        endBgSync("Sync partial", true);
+      });
     }
   } catch (e) {
     console.warn("renderShell fallback:", e);
