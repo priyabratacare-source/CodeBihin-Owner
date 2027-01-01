@@ -62,6 +62,10 @@ async function loadReleaseHistory() {
                 </div>
                 <div style="color:#e6f6f6;font-size:12px;margin-top:4px">${escapeHtml(r.change_summary || parts || "New compiled APK ready to roll out.")}</div>
                 ${r.apk_url ? `<div style="font-size:10.5px;color:#99f6e4;margin-top:3px;word-break:break-all">Direct APK: <a href="${escapeHtml(r.apk_url)}" target="_blank" rel="noopener" style="color:#5eead4">${escapeHtml(r.apk_url)}</a></div>` : ""}
+                <label style="display:inline-flex;align-items:center;gap:6px;margin-top:6px;font-size:11.5px;color:#fde68a;cursor:pointer;font-weight:700">
+                  <input type="checkbox" data-mand-rel="${escapeHtml(r.id)}" ${r.mandatory ? "checked" : ""} />
+                  Mandatory update (freeze older APK users until updated)
+                </label>
               </div>
               <button type="button" class="btn btn-primary" data-trigger-release="${escapeHtml(r.id)}" style="background:#fde047;color:#052023;border:none;font-weight:900;white-space:nowrap">
                 🚀 Trigger Update to All APK Users
@@ -73,13 +77,17 @@ async function loadReleaseHistory() {
           btn.onclick = async () => {
             const rel = readyList.find((x) => x.id === btn.dataset.triggerRelease);
             if (!rel) return;
-            const ok = await confirmDialog(`Trigger ${rel.version_label} (Build ${rel.apk_version_code || 0}) update notification to ALL Android users now?`);
+            const mandBox = readyEl.querySelector(`[data-mand-rel="${rel.id}"]`);
+            const isMand = mandBox ? Boolean(mandBox.checked) : Boolean(rel.mandatory);
+            const ok = await confirmDialog(
+              `Trigger ${rel.version_label} (Build ${rel.apk_version_code || 0}) as ${isMand ? "MANDATORY (freezes older apps)" : "OPTIONAL"} update to ALL Android users now?`
+            );
             if (!ok) return;
             btn.disabled = true;
             btn.textContent = "Triggering…";
             try {
-              await triggerStagedAppRelease(rel);
-              showToast(`Triggered ${rel.version_label} live to all APK users!`, "success");
+              await triggerStagedAppRelease(rel, isMand);
+              showToast(`Triggered ${rel.version_label} (${isMand ? "Mandatory" : "Optional"}) live to all APK users!`, "success");
               await Promise.all([loadReleaseHistory(), loadData()]);
             } catch (err) {
               showToast(err.message, "error");

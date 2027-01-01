@@ -26,7 +26,7 @@ import {
   arrayRemove,
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { FIREBASE_CONFIG, AUTHORIZED_OWNER_EMAIL } from "../firebase-config.js";
-import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, uploadToSupabase, upsertLiveLocation } from "../supabase-config.js";
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, uploadToSupabase, upsertLiveLocation, triggerEmergencyAlertInSupabase } from "../supabase-config.js";
 
 const app = initializeApp(FIREBASE_CONFIG);
 const auth = getAuth(app);
@@ -176,10 +176,10 @@ function showDesktopNotif(title, body) {
   try { new Notification(title, { body, icon: "assets/logo.svg" }); } catch {}
 }
 
-// 1. Live Pre-login Maintenance Gate & Remote Notice
+// 1. Live Maintenance Gate & Remote Notice (Owner can log in and bypass Maintenance Mode)
 onSnapshot(doc(db, "systemSettings", "global"), (snap) => {
   if (snap.exists()) settings = { ...settings, ...snap.data() };
-  if (settings.maintenanceMode) {
+  if (settings.maintenanceMode && currentUser && !isVerifiedOwner) {
     $("maintenance-msg").textContent = settings.maintenanceMessage || "CodeBihin is undergoing scheduled maintenance.";
     $("maintenance-view").classList.remove("hidden");
     $("login-view").classList.add("hidden");
@@ -190,8 +190,11 @@ onSnapshot(doc(db, "systemSettings", "global"), (snap) => {
   if (currentUser) $("app-view").classList.remove("hidden");
   else $("login-view").classList.remove("hidden");
 
-  if (settings.appNotice) {
-    $("app-notice").textContent = settings.appNotice;
+  const noticeText = settings.maintenanceMode && isVerifiedOwner
+    ? "🛠 Maintenance Mode ON (Owner Bypass Active) — regular users are locked out."
+    : (settings.appNotice || "");
+  if (noticeText) {
+    $("app-notice").textContent = noticeText;
     $("app-notice").classList.remove("hidden");
   } else {
     $("app-notice").classList.add("hidden");
@@ -1069,12 +1072,22 @@ $("btn-call-video").onclick = () => activeChat?.kind === "dm" && startOutgoingCa
 const BG_SWATCHES = ["linear-gradient(135deg,#0b4447,#19b5af)", "linear-gradient(135deg,#1d4ed8,#38bdf8)", "linear-gradient(135deg,#7c3aed,#ec4899)", "linear-gradient(135deg,#ea580c,#facc15)", "linear-gradient(135deg,#0f172a,#334155)"];
 function openPostStatusModal() {
   let chosenBg = BG_SWATCHES[0];
-  $("modal-title").textContent = "Post 24h Status";
+  let chosenMusic = null;
+  $("modal-title").textContent = "Post 24h Status (Text, Photo & Music)";
   $("modal-body").innerHTML = `
-    <div class="field"><label>Text Status</label><textarea id="st-text" rows="3" maxlength="300" placeholder="What's on your mind?"></textarea></div>
+    <div class="field"><label>Caption / Text Status</label><textarea id="st-text" rows="2" maxlength="300" placeholder="What's on your mind?"></textarea></div>
     <div class="swatch-row">${BG_SWATCHES.map((g, i) => `<div class="swatch ${i === 0 ? "active" : ""}" data-bg="${esc(g)}" style="background:${g}"></div>`).join("")}</div>
-    <button id="st-post-text" class="btn btn-primary" style="width:100%;margin-bottom:12px">Post Text Status</button>
-    <hr style="border:none;border-top:1px solid var(--border);margin:10px 0" />
+    <div class="field">
+      <label>Add Music (Free Internet Search)</label>
+      <div style="display:flex;gap:6px">
+        <input id="st-music-q" class="input" placeholder="Search song or artist…" />
+        <button type="button" id="st-music-btn" class="btn btn-ghost" style="white-space:nowrap">🔍 Search</button>
+      </div>
+      <div id="st-music-picked" style="font-size:12px;color:var(--cyan-dark);font-weight:700;margin-top:4px"></div>
+      <div id="st-music-results" style="display:grid;gap:4px;margin-top:6px;max-height:130px;overflow-y:auto"></div>
+    </div>
+    <button id="st-post-text" class="btn btn-primary" style="width:100%;margin-bottom:10px">Post Text Status</button>
+    <hr style="border:none;border-top:1px solid var(--border);margin:8px 0" />
     <div class="field"><label>Or Photo Status (Supabase)</label><input id="st-photo" type="file" accept="image/*" class="input" /></div>
     <button id="st-post-photo" class="btn btn-ghost" style="width:100%">Upload Photo Status</button>
   `;
@@ -1085,6 +1098,35 @@ function openPostStatusModal() {
       sw.classList.add("active"); chosenBg = sw.dataset.bg;
     };
   });
+  $("st-music-btn").onclick = async () => {
+    const q = $("st-music-q").value.trim();
+    if (q.length < 2) return toast("Type at least 2 letters to search music.", "error");
+    const resEl = $("st-music-results");
+    resEl.textContent = "Searching songs…";
+    try {
+      const r = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&media=music&entity=song&limit=8`);
+      const json = await r.json();
+      const tracks = (json.results || []).filter((t) => String(t.previewUrl || "").startsWith("https://"));
+      if (!tracks.length) { resEl.textContent = "No songs found."; return; }
+      resEl.innerHTML = tracks.map((t, idx) => `
+        <button type="button" data-track-idx="${idx}" class="btn btn-ghost" style="justify-content:space-between;text-align:left;padding:6px 10px;font-size:12px">
+          <span>🎵 ${esc(t.trackName)} — <span style="opacity:0.75">${esc(t.artistName)}</span></span>
+          <span style="color:var(--cyan-dark)">+ Add</span>
+        </button>
+      `).join("");
+      resEl.querySelectorAll("[data-track-idx]").forEach((btn) => {
+        btn.onclick = () => {
+          const t = tracks[Number(btn.dataset.trackIdx)];
+          chosenMusic = { musicTitle: t.trackName, musicArtist: t.artistName, musicUrl: t.previewUrl };
+          $("st-music-picked").textContent = `Selected: 🎵 ${t.trackName} — ${t.artistName}`;
+          resEl.innerHTML = "";
+        };
+      });
+    } catch (err) {
+      resEl.textContent = `Search failed: ${err.message}`;
+    }
+  };
+  const musicFields = () => chosenMusic || { musicTitle: "", musicArtist: "", musicUrl: "" };
   $("st-post-text").onclick = async () => {
     const text = $("st-text").value.trim();
     if (!text) return toast("Enter status text.", "error");
@@ -1092,7 +1134,7 @@ function openPostStatusModal() {
       const now = Date.now();
       await addDoc(collection(db, "statuses"), {
         uid: currentUser.uid, displayName: myProfile?.displayName || "User", type: "TEXT",
-        text, bgColor: chosenBg, mediaUrl: "", viewers: [currentUser.uid], createdAtMs: now, expiresAtMs: now + 86400000,
+        text, bgColor: chosenBg, mediaUrl: "", ...musicFields(), viewers: [currentUser.uid], createdAtMs: now, expiresAtMs: now + 86400000,
       });
       $("modal-bg").classList.add("hidden");
       toast("Status posted!", "success");
@@ -1108,7 +1150,7 @@ function openPostStatusModal() {
       const now = Date.now();
       await addDoc(collection(db, "statuses"), {
         uid: currentUser.uid, displayName: myProfile?.displayName || "User", type: "IMAGE",
-        text: $("st-text").value.trim(), bgColor: "#000000", mediaUrl: up.publicUrl, viewers: [currentUser.uid], createdAtMs: now, expiresAtMs: now + 86400000,
+        text: $("st-text").value.trim(), bgColor: chosenBg, mediaUrl: up.publicUrl, ...musicFields(), viewers: [currentUser.uid], createdAtMs: now, expiresAtMs: now + 86400000,
       });
       $("modal-bg").classList.add("hidden");
       toast("Photo status posted!", "success");
@@ -1116,8 +1158,17 @@ function openPostStatusModal() {
   };
 }
 
+let activeStoryAudio = null;
+function stopStoryAudio() {
+  if (activeStoryAudio) {
+    try { activeStoryAudio.pause(); activeStoryAudio.src = ""; } catch {}
+    activeStoryAudio = null;
+  }
+}
+
 function showStoryAt(idx) {
   clearInterval(storyTimer);
+  stopStoryAudio();
   if (idx >= storyQueue.length) { $("story-overlay").classList.add("hidden"); return; }
   storyIndex = idx;
   const s = storyQueue[idx];
@@ -1125,13 +1176,20 @@ function showStoryAt(idx) {
   $("story-name").textContent = s.displayName || "User";
   $("story-avatar").textContent = (s.displayName || "U").slice(0, 1).toUpperCase();
   $("story-time").textContent = fmtTime(s.createdAtMs);
-  $("story-views").textContent = `👁️ ${(s.viewers || []).length} views`;
+  $("story-views").textContent = `👁️ ${(s.viewers || []).length} views${s.musicTitle ? ` • 🎵 ${s.musicTitle}` : ""}`;
   $("story-delete").classList.toggle("hidden", s.uid !== currentUser.uid);
+  const captionOverlay = s.text ? `<div style="position:relative;z-index:2;background:${s.mediaUrl ? "rgba(0,0,0,0.48)" : "transparent"};padding:12px 16px;border-radius:14px">${esc(s.text)}</div>` : "";
   $("story-content").innerHTML = s.type === "IMAGE" && s.mediaUrl
-    ? `<img src="${esc(s.mediaUrl)}" alt="Status" />`
+    ? `<img src="${esc(s.mediaUrl)}" alt="Status" />${captionOverlay}`
     : `<div style="position:relative;z-index:2">${esc(s.text || "")}</div>`;
+  if (s.musicUrl && String(s.musicUrl).startsWith("https://")) {
+    activeStoryAudio = new Audio(s.musicUrl);
+    activeStoryAudio.loop = true;
+    activeStoryAudio.play().catch(() => {});
+  }
   $("story-delete").onclick = async () => {
     try {
+      stopStoryAudio();
       await deleteDoc(doc(db, "statuses", s.id));
       $("story-overlay").classList.add("hidden");
       toast("Status deleted.", "success");
@@ -1154,7 +1212,7 @@ function openStoryViewer(list) {
   $("story-overlay").classList.remove("hidden");
   showStoryAt(0);
 }
-$("story-close").onclick = () => { clearInterval(storyTimer); $("story-overlay").classList.add("hidden"); };
+$("story-close").onclick = () => { clearInterval(storyTimer); stopStoryAudio(); $("story-overlay").classList.add("hidden"); };
 $("story-next").onclick = () => showStoryAt(storyIndex + 1);
 
 // 8. Smooth Tab Glider Navigation & Modals
@@ -1704,7 +1762,7 @@ function renderWebWalkieClips(force = false) {
   const anyInline = Array.from(el.querySelectorAll("audio")).some((a) => !a.paused && !a.ended);
   const filtered = wkClips.filter((c) => {
     if (isVerifiedOwner) return true;
-    return c.sender_uid === currentUser?.uid || c.target_uid === "ALL" || c.target_uid === currentUser?.uid || c.room_id === "control_room";
+    return c.sender_uid === currentUser?.uid || c.target_uid === currentUser?.uid || (c.target_type === "ALL" && c.target_uid === "ALL");
   });
   const key = `${wkCurrentClip?.id || ""}|${filtered.map((c) => c.id).join(",")}|${[...wkUnreadIds].join(",")}`;
   if (!force && (anyInline || key === wkLastClipKey)) return;
@@ -1797,7 +1855,7 @@ async function pollWebWalkie() {
       } else {
         const fresh = cls
           .filter((c) => !wkSeenIds.has(c.id) && c.sender_uid !== currentUser.uid)
-          .filter((c) => isVerifiedOwner || c.target_uid === "ALL" || c.target_uid === currentUser.uid || c.room_id === "control_room")
+          .filter((c) => isVerifiedOwner || c.target_uid === currentUser.uid || (c.target_type === "ALL" && c.target_uid === "ALL"))
           .sort((a, b) => Number(a.created_at_ms || 0) - Number(b.created_at_ms || 0));
         if (fresh.length) {
           fresh.forEach((c) => {
@@ -1932,4 +1990,37 @@ if ($("wchat-ptt-btn")) {
     }
   };
 }
+
+if ($("wchat-sos-btn")) {
+  $("wchat-sos-btn").onclick = async () => {
+    if (!currentUser) return;
+    if (!confirm("Send an urgent EMERGENCY SOS alert to ALL CodeBihin users and the Control Room?")) return;
+    const btn = $("wchat-sos-btn");
+    btn.disabled = true;
+    let lat = null, lon = null;
+    if (navigator.geolocation) {
+      await new Promise((resolve) => {
+        navigator.geolocation.getCurrentPosition(
+          (p) => { lat = p.coords.latitude; lon = p.coords.longitude; resolve(); },
+          () => resolve(),
+          { timeout: 3000 }
+        );
+      });
+    }
+    try {
+      await triggerEmergencyAlertInSupabase({
+        senderUid: currentUser.uid,
+        senderName: myProfile?.displayName || currentUser.displayName || currentUser.email || currentUser.uid,
+        latitude: lat,
+        longitude: lon,
+      });
+      toast("🚨 EMERGENCY SOS alert sent to ALL users & Control Room!", "success");
+    } catch (err) {
+      toast(`SOS failed: ${err.message}`, "error");
+    } finally {
+      btn.disabled = false;
+    }
+  };
+}
+
 

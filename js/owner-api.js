@@ -1029,11 +1029,12 @@ export async function implementAppChanges({
   return { release: releasePayload, notifId, title: fullTitle, body: fullBody, changesCount };
 }
 
-export async function triggerStagedAppRelease(rel) {
+export async function triggerStagedAppRelease(rel, mandatoryOverride = null) {
   if (!rel?.id) throw new Error("Missing release record");
   const owner = auth.currentUser;
   const now = Date.now();
-  const updated = await triggerReadyReleaseInSupabase(rel.id);
+  const isMandatory = typeof mandatoryOverride === "boolean" ? mandatoryOverride : Boolean(rel.mandatory);
+  const updated = await triggerReadyReleaseInSupabase(rel.id, isMandatory);
   const cleanVersion = String(rel.version_label || "v2.8.2").trim();
   const parts = Array.isArray(rel.changed_parts) ? rel.changed_parts : [];
   const changesCount = Math.max(1, Number(rel.changes_count) || parts.length || 1);

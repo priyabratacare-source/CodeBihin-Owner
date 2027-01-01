@@ -93,11 +93,35 @@
           <div id="map" style="height:440px;width:100%;display:flex;align-items:center;justify-content:center;color:#64748b;font-size:13px">Loading interactive map…</div>
         </div>
 
-        <div class="card">
+        <div class="card" style="margin-bottom:16px">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
             <h3 style="margin:0;font-size:15px">Tracked Users &amp; Nearby Devices (<span id="loc-count">0</span>)</h3>
           </div>
           <div id="loc-list" style="font-size:13px;color:var(--text-secondary)">Loading…</div>
+        </div>
+
+        <div class="card">
+          <h3 style="margin:0 0 6px;font-size:15px">🔗 Share User's Live Location to Users (with Distance)</h3>
+          <p style="margin:0 0 12px;font-size:12px;color:var(--text-secondary)">Choose a user whose live GPS coordinates should be visible to ALL users or to a specific user inside their Android/Web app (distance auto-calculated).</p>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin-bottom:12px">
+            <div class="form-field" style="margin:0;min-width:190px">
+              <label>User to Share (Subject)</label>
+              <select id="share-subject" class="input"><option value="">Loading…</option></select>
+            </div>
+            <div class="form-field" style="margin:0;min-width:160px">
+              <label>Share With</label>
+              <select id="share-scope" class="input">
+                <option value="ALL">All Users</option>
+                <option value="USER">Specific User</option>
+              </select>
+            </div>
+            <div class="form-field" id="share-viewer-wrap" style="margin:0;min-width:190px;display:none">
+              <label>Viewer User</label>
+              <select id="share-viewer" class="input"><option value="">Select user…</option></select>
+            </div>
+            <button id="btn-add-share" class="btn btn-primary btn-sm">+ Enable Live Share</button>
+          </div>
+          <div id="share-rules-list" style="font-size:13px;color:var(--text-secondary)">Loading active shares…</div>
         </div>
       </main>
     </div>

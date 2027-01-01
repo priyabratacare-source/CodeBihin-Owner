@@ -1,7 +1,14 @@
 import { collection, getDocs } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { db, requireOwnerSession } from "../auth-guard.js";
 import { renderShell, escapeHtml, showToast } from "../layout.js";
-import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, fetchAppDevicesFromSupabase } from "../supabase-config.js";
+import {
+  SUPABASE_URL,
+  SUPABASE_PUBLISHABLE_KEY,
+  fetchAppDevicesFromSupabase,
+  fetchLocationSharesFromSupabase,
+  upsertLocationShareInSupabase,
+  deleteLocationShareFromSupabase,
+} from "../supabase-config.js";
 
 const CACHE_KEY = "cb_locations_cache_v1";
 const OWNER_COORDS_KEY = "cb_owner_coords_v1";
@@ -433,6 +440,89 @@ function bindEvents() {
     const ms = Number(e.target.value);
     if (ms > 0) autoTimer = setInterval(loadLocations, ms);
   });
+  bind("share-scope", "onchange", (e) => {
+    const wrap = document.getElementById("share-viewer-wrap");
+    if (wrap) wrap.style.display = e.target.value === "USER" ? "block" : "none";
+  });
+  bind("btn-add-share", "onclick", async () => {
+    const subSel = document.getElementById("share-subject");
+    const scopeSel = document.getElementById("share-scope");
+    const vwrSel = document.getElementById("share-viewer");
+    const subjectUid = subSel?.value || "";
+    const subjectName = subSel?.options?.[subSel.selectedIndex]?.text || subjectUid;
+    const viewerScope = scopeSel?.value || "ALL";
+    const viewerUid = viewerScope === "USER" ? (vwrSel?.value || "") : "";
+    const viewerName = viewerScope === "USER" ? (vwrSel?.options?.[vwrSel.selectedIndex]?.text || viewerUid) : "All Users";
+    if (!subjectUid) { showToast("Select a user to share.", "error"); return; }
+    if (viewerScope === "USER" && !viewerUid) { showToast("Select a viewer user.", "error"); return; }
+    try {
+      await upsertLocationShareInSupabase({
+        subjectUid,
+        subjectName,
+        viewerScope,
+        viewerUid,
+        viewerName,
+        sharedByUid: ownerUidCurrent,
+      });
+      showToast(`Live location of ${subjectName} shared to ${viewerName}!`, "success");
+      loadShareRules();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+}
+
+let ownerUidCurrent = "";
+
+function populateShareDropdowns() {
+  const subSel = document.getElementById("share-subject");
+  const vwrSel = document.getElementById("share-viewer");
+  if (!subSel || !vwrSel) return;
+  const opts = latestRows
+    .map((r) => `<option value="${escapeHtml(r.user_id)}">${escapeHtml(r.display_name || r.email || r.user_id)}</option>`)
+    .join("");
+  if (opts) {
+    const prevSub = subSel.value;
+    const prevVwr = vwrSel.value;
+    subSel.innerHTML = opts;
+    vwrSel.innerHTML = opts;
+    if (prevSub) subSel.value = prevSub;
+    if (prevVwr) vwrSel.value = prevVwr;
+  }
+}
+
+async function loadShareRules() {
+  populateShareDropdowns();
+  const listEl = document.getElementById("share-rules-list");
+  if (!listEl) return;
+  try {
+    const rules = await fetchLocationSharesFromSupabase();
+    if (!rules.length) {
+      listEl.innerHTML = `<div style="padding:8px 0;color:#64748b">No active user-to-user live location shares yet.</div>`;
+      return;
+    }
+    listEl.innerHTML = rules.map((r) => `
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid #e2e8f0;gap:10px;flex-wrap:wrap">
+        <div>
+          <strong>${escapeHtml(r.subject_name || r.subject_uid)}</strong>
+          <span style="color:#64748b"> → </span>
+          <span style="background:#e6f8f7;color:#0b4447;padding:2px 8px;border-radius:99px;font-weight:700;font-size:11.5px">${escapeHtml(r.viewer_name || r.viewer_scope)}</span>
+        </div>
+        <button type="button" class="btn btn-sm btn-danger" data-revoke-share="${escapeHtml(r.id)}">Revoke</button>
+      </div>
+    `).join("");
+    listEl.querySelectorAll("[data-revoke-share]").forEach((btn) => {
+      btn.onclick = async () => {
+        try {
+          await deleteLocationShareFromSupabase(btn.dataset.revokeShare);
+          showToast("Location share revoked.", "success");
+          loadShareRules();
+        } catch (err) { showToast(err.message, "error"); }
+      };
+    });
+  } catch (err) {
+    listEl.textContent = `Could not load shares: ${err.message}`;
+  }
 }
 
 // Mount UI + map + cached rows immediately while auth verifies in parallel
@@ -441,10 +531,11 @@ initMapSafe();
 hydrateFromCache();
 
 requireOwnerSession()
-  .then((user) => {
-    // FIXED: requireOwnerSession() returns Firebase User directly (not { user })
+  .then(async (user) => {
+    ownerUidCurrent = user.uid;
     renderShell("Location Tracking", user.email);
-    loadLocations();
+    await loadLocations();
+    loadShareRules();
     autoTimer = setInterval(loadLocations, 30000);
   })
   .catch((err) => {

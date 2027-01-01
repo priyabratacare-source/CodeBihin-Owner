@@ -169,17 +169,19 @@ export async function publishAppReleaseToSupabase({
   return payload;
 }
 
-export async function triggerReadyReleaseInSupabase(id) {
+export async function triggerReadyReleaseInSupabase(id, mandatoryOverride = null) {
   if (!id) throw new Error("Missing release id");
   const now = Date.now();
+  const body = {
+    status: "PUBLISHED",
+    release_seq: now,
+    published_at_ms: now,
+  };
+  if (typeof mandatoryOverride === "boolean") body.mandatory = mandatoryOverride;
   const res = await fetch(`${SUPABASE_URL}/rest/v1/app_releases?id=eq.${encodeURIComponent(id)}`, {
     method: "PATCH",
     headers: { ...SUPA_JSON_HEADERS, Prefer: "return=representation" },
-    body: JSON.stringify({
-      status: "PUBLISHED",
-      release_seq: now,
-      published_at_ms: now,
-    }),
+    body: JSON.stringify(body),
   });
   if (!res.ok) {
     const errText = await res.text().catch(() => "");
@@ -187,6 +189,80 @@ export async function triggerReadyReleaseInSupabase(id) {
   }
   const rows = await res.json().catch(() => []);
   return Array.isArray(rows) && rows[0] ? rows[0] : null;
+}
+
+export async function fetchLocationSharesFromSupabase() {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/location_shares?enabled=eq.true&order=updated_at_ms.desc&limit=100`, {
+    headers: { apikey: SUPABASE_PUBLISHABLE_KEY, Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}` },
+  });
+  if (!res.ok) return [];
+  const d = await res.json().catch(() => []);
+  return Array.isArray(d) ? d : [];
+}
+
+export async function upsertLocationShareInSupabase({ subjectUid, subjectName, viewerScope, viewerUid, viewerName, sharedByUid }) {
+  const now = Date.now();
+  const id = viewerScope === "ALL" ? `${subjectUid}_ALL` : `${subjectUid}_${viewerUid}`;
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/location_shares?on_conflict=id`, {
+    method: "POST",
+    headers: { ...SUPA_JSON_HEADERS, Prefer: "resolution=merge-duplicates,return=minimal" },
+    body: JSON.stringify({
+      id,
+      subject_uid: subjectUid,
+      subject_name: String(subjectName || subjectUid).slice(0, 100),
+      viewer_scope: viewerScope === "ALL" ? "ALL" : "USER",
+      viewer_uid: viewerScope === "ALL" ? "" : viewerUid,
+      viewer_name: viewerScope === "ALL" ? "All Users" : String(viewerName || viewerUid).slice(0, 100),
+      enabled: true,
+      shared_by_uid: sharedByUid || "",
+      created_at_ms: now,
+      updated_at_ms: now,
+    }),
+  });
+  if (!res.ok) throw new Error(`Location share save failed (HTTP ${res.status})`);
+}
+
+export async function deleteLocationShareFromSupabase(id) {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/location_shares?id=eq.${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    headers: { apikey: SUPABASE_PUBLISHABLE_KEY, Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}` },
+  });
+  if (!res.ok) throw new Error(`Revoke failed (HTTP ${res.status})`);
+}
+
+export async function triggerEmergencyAlertInSupabase({ senderUid, senderName, latitude = null, longitude = null }) {
+  const now = Date.now();
+  const locText = latitude != null && longitude != null ? ` Location: https://maps.google.com/?q=${latitude},${longitude}` : "";
+  const msg = `Emergency SOS triggered by ${senderName || senderUid}!${locText}`;
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/emergency_alerts`, {
+    method: "POST",
+    headers: { ...SUPA_JSON_HEADERS, Prefer: "return=minimal" },
+    body: JSON.stringify({
+      sender_uid: senderUid,
+      sender_name: String(senderName || senderUid).slice(0, 100),
+      message: msg.slice(0, 400),
+      latitude,
+      longitude,
+      created_at_ms: now,
+      resolved: false,
+    }),
+  });
+  if (!res.ok) throw new Error(`Emergency alert failed (HTTP ${res.status})`);
+  // Also mirror into owner_notifications for closed Android apps
+  await fetch(`${SUPABASE_URL}/rest/v1/owner_notifications?on_conflict=id`, {
+    method: "POST",
+    headers: { ...SUPA_JSON_HEADERS, Prefer: "resolution=merge-duplicates,return=minimal" },
+    body: JSON.stringify({
+      id: `emg_${now}_${String(senderUid).slice(0, 6)}`,
+      title: `🚨 EMERGENCY ALERT • ${String(senderName || "User").slice(0, 80)}`,
+      body: msg.slice(0, 500),
+      target_type: "ALL",
+      target_uid: "",
+      priority: "high",
+      kind: "EMERGENCY",
+      sent_at_ms: now,
+    }),
+  }).catch(() => {});
 }
 
 export async function fetchAppReleasesFromSupabase(limit = 20) {
