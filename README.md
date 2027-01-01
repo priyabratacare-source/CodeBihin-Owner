@@ -5,7 +5,7 @@ Standalone owner administration portal for the **CodeBihin Messaging Platform**.
 - **Custom domain:** `owner.messaging.codebihin.in`
 - **Hosting:** GitHub Pages (`.github/workflows/pages.yml` + `CNAME`)
 - **Firebase project:** `codebihin-messaging` (Firestore database: `nam5`)
-- **Authorized owner account:** `priyabratapatra2007@gmail.com` (requires `email_verified: true` AND server-issued custom claim `{ owner: true }`)
+- **Authorized owner account:** `admin@codebihin.in` (requires `email_verified: true` AND server-issued custom claim `{ owner: true }`)
 
 ## Security Architecture
 - Email Address and Password Sign-In ONLY (Google Sign-In removed; no public registration; no hardcoded owner password).
