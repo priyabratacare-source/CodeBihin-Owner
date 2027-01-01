@@ -1,6 +1,6 @@
 import { collection, getDocs } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { db, requireOwnerSession } from "../auth-guard.js";
-import { renderShell, escapeHtml, showToast, beginBgSync, endBgSync } from "../layout.js";
+import { renderShell, escapeHtml, showToast } from "../layout.js";
 import {
   SUPABASE_URL,
   SUPABASE_PUBLISHABLE_KEY,
@@ -15,13 +15,8 @@ const OWNER_COORDS_KEY = "cb_owner_coords_v1";
 
 let map = null;
 let markersLayer = null;
-let markerByUid = new Map();
 let ownerMarker = null;
 let ownerCoords = null;
-let hasInitialFit = false;
-let ownerVerified = false;
-let lastSupaLocs = [];
-let lastSupaDevs = [];
 let latestRows = [];
 let userMap = new Map();
 let autoTimer = null;
@@ -32,13 +27,6 @@ renderShell("Location Tracking", sessionStorage.getItem("cb_owner_email") || "Ve
 function setLoadStatus(text) {
   const msEl = document.getElementById("loc-load-ms");
   if (msEl) msEl.textContent = text;
-}
-
-function setInlineSync(text, color = "") {
-  const el = document.getElementById("loc-inline-sync");
-  if (!el) return;
-  el.textContent = text;
-  el.style.color = color || "var(--primary-dark)";
 }
 
 function showPageError(msg) {
@@ -93,33 +81,22 @@ function formatTs(row) {
 function initMapSafe() {
   const mapEl = document.getElementById("map");
   if (!mapEl) return;
-  mapEl.style.display = "block";
   if (!window.L) {
-    mapEl.innerHTML = `<div style="padding:20px;text-align:center;color:#64748b">Map library failed to load (offline or blocked CDN). Device list below still works live.</div>`;
+    mapEl.innerHTML = `<div style="padding:20px;text-align:center">Map library failed to load (offline or blocked CDN). Device list below still works live.</div>`;
     return;
   }
   if (map) {
-    try { map.invalidateSize(); } catch {}
+    map.invalidateSize();
     return;
   }
   mapEl.innerHTML = "";
-  try {
-    map = L.map("map", { zoomControl: true }).setView([20.5937, 78.9629], 5);
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: "© OpenStreetMap",
-      maxZoom: 19,
-    }).addTo(map);
-    markersLayer = L.layerGroup().addTo(map);
-    setTimeout(() => { try { map?.invalidateSize(); } catch {} }, 250);
-    setTimeout(() => { try { map?.invalidateSize(); } catch {} }, 800);
-    if (!window.__cbMapResize) {
-      window.__cbMapResize = true;
-      window.addEventListener("resize", () => { try { map?.invalidateSize(); } catch {} });
-    }
-    if (ownerCoords) drawOwnerMarker();
-  } catch (err) {
-    mapEl.innerHTML = `<div style="padding:20px;text-align:center;color:#991b1b">Could not initialize map: ${escapeHtml(err?.message || "unknown error")}</div>`;
-  }
+  map = L.map("map").setView([20.5937, 78.9629], 5);
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    attribution: "© OpenStreetMap",
+  }).addTo(map);
+  markersLayer = L.layerGroup().addTo(map);
+  setTimeout(() => { try { map?.invalidateSize(); } catch {} }, 250);
+  if (ownerCoords) drawOwnerMarker();
 }
 
 function drawOwnerMarker() {
@@ -144,28 +121,21 @@ function applyOwnerCoords(lat, lon, sourceLabel = "Owner") {
   }
   hidePermBanner();
   drawOwnerMarker();
-  renderRows(true);
+  renderRows();
 }
 
-function isValidCoord(latRaw, lonRaw) {
-  if (latRaw == null || lonRaw == null) return false;
-  const lat = Number(latRaw);
-  const lon = Number(lonRaw);
-  return Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && !(lat === 0 && lon === 0);
-}
-
-function renderRows(forceFit = false) {
+function renderRows() {
   const listEl = document.getElementById("loc-list");
   if (!listEl) return;
   const q = (document.getElementById("loc-search")?.value || "").trim().toLowerCase();
   const maxKm = Number(document.getElementById("loc-radius")?.value) || 0;
   const statusFilter = document.getElementById("loc-status-filter")?.value || "ALL";
 
-  const allEnriched = latestRows.map((r) => {
+  let enriched = latestRows.map((r) => {
     const u = userMap.get(r.user_id) || {};
     const lat = Number(r.latitude);
     const lon = Number(r.longitude);
-    const hasCoords = isValidCoord(r.latitude, r.longitude);
+    const hasCoords = r.latitude != null && r.longitude != null && !Number.isNaN(lat) && !Number.isNaN(lon);
     const distKm = ownerCoords && hasCoords
       ? haversineKm(ownerCoords.lat, ownerCoords.lon, lat, lon)
       : null;
@@ -186,15 +156,6 @@ function renderRows(forceFit = false) {
     };
   });
 
-  // Update overall KPI cards (unfiltered totals)
-  const kpiTotal = document.getElementById("kpi-loc-total");
-  const kpiOnline = document.getElementById("kpi-loc-online");
-  const kpiGps = document.getElementById("kpi-loc-gps");
-  if (kpiTotal) kpiTotal.textContent = String(allEnriched.length);
-  if (kpiOnline) kpiOnline.textContent = String(allEnriched.filter((r) => r.online).length);
-  if (kpiGps) kpiGps.textContent = String(allEnriched.filter((r) => r.hasCoords).length);
-
-  let enriched = allEnriched;
   if (statusFilter === "ONLINE") enriched = enriched.filter((r) => r.online);
   if (statusFilter === "LOCATED") enriched = enriched.filter((r) => r.hasCoords);
   if (q) {
@@ -218,11 +179,8 @@ function renderRows(forceFit = false) {
   const countEl = document.getElementById("loc-count");
   if (countEl) countEl.textContent = String(enriched.length);
   if (markersLayer) markersLayer.clearLayers();
-  markerByUid = new Map();
   const bounds = [];
-  if (ownerCoords && isValidCoord(ownerCoords.lat, ownerCoords.lon)) {
-    bounds.push([ownerCoords.lat, ownerCoords.lon]);
-  }
+  if (ownerCoords) bounds.push([ownerCoords.lat, ownerCoords.lon]);
 
   if (!enriched.length) {
     listEl.innerHTML = `<div style="padding:14px 0;color:#64748b">No matching devices/users found yet. Enable <strong>CodeBihin Internal Location System</strong> in <a href="settings.html">System Settings</a> to collect device GPS pings.</div>`;
@@ -232,19 +190,16 @@ function renderRows(forceFit = false) {
   listEl.innerHTML = enriched.map((r) => {
     if (r.hasCoords && markersLayer && window.L) {
       bounds.push([r.lat, r.lon]);
-      try {
-        const marker = L.marker([r.lat, r.lon])
-          .addTo(markersLayer)
-          .bindPopup(
-            `<strong>${escapeHtml(r.display_name)}</strong>` +
-            (r.app_version ? ` <span style="font-size:11px;color:#0f766e">(${escapeHtml(r.app_version)})</span>` : "") +
-            `<br/>${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}` +
-            (r.loc_source ? `<br/><span style="font-size:11px;color:#475569">${escapeHtml(r.loc_source)}</span>` : "") +
-            (r.distKm != null ? `<br/>Distance from Owner: <b>${fmtDist(r.distKm)}</b>` : "") +
-            `<br/><a href="https://maps.google.com/?q=${r.lat},${r.lon}" target="_blank" rel="noopener">Open in Google Maps</a>`
-          );
-        markerByUid.set(r.user_id, marker);
-      } catch {}
+      L.marker([r.lat, r.lon])
+        .addTo(markersLayer)
+        .bindPopup(
+          `<strong>${escapeHtml(r.display_name)}</strong>` +
+          (r.app_version ? ` <span style="font-size:11px;color:#0f766e">(${escapeHtml(r.app_version)})</span>` : "") +
+          `<br/>${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}` +
+          (r.loc_source ? `<br/><span style="font-size:11px;color:#475569">${escapeHtml(r.loc_source)}</span>` : "") +
+          (r.distKm != null ? `<br/>Distance from Owner: <b>${fmtDist(r.distKm)}</b>` : "") +
+          `<br/><a href="https://maps.google.com/?q=${r.lat},${r.lon}" target="_blank" rel="noopener">Open in Google Maps</a>`
+        );
     }
     const dot = r.online ? `<span style="color:#10b981;font-weight:700">● Online</span>` : `<span style="color:#94a3b8">○ Offline</span>`;
     const verBadge = r.app_version
@@ -264,43 +219,20 @@ function renderRows(forceFit = false) {
     const mapLink = r.hasCoords
       ? ` • <a href="https://maps.google.com/?q=${r.lat},${r.lon}" target="_blank" rel="noopener" style="color:#0b4447;font-weight:600">Maps ↗</a>`
       : "";
-    const locateBtn = r.hasCoords
-      ? `<button type="button" class="btn btn-sm" data-locate-uid="${escapeHtml(r.user_id)}" title="Center map on this device">🎯 Locate</button>`
-      : "";
-    return `<div class="loc-row">
-      <div style="min-width:0;flex:1">
+    return `<div style="padding:10px 0;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+      <div>
         <strong>${escapeHtml(r.display_name)}</strong> ${dot}${verBadge}${gpsBadge}
-        <div style="font-size:11.5px;color:#64748b;word-break:break-word">${escapeHtml(r.email || r.user_id)}${r.device_info ? ` • ${escapeHtml(r.device_info)}` : ""}${srcTag}</div>
+        <div style="font-size:11.5px;color:#64748b">${escapeHtml(r.email || r.user_id)}${r.device_info ? ` • ${escapeHtml(r.device_info)}` : ""}${srcTag}</div>
       </div>
-      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:flex-end">
-        <div style="text-align:right">
-          ${r.distKm != null ? `<span style="background:#e6f8f7;color:#0b4447;padding:2px 8px;border-radius:99px;font-weight:700;font-size:11.5px">${fmtDist(r.distKm)} away</span>` : ""}
-          <div style="font-size:11.5px;margin-top:2px">${coordText}${mapLink} • ${escapeHtml(formatTs(r))}</div>
-        </div>
-        ${locateBtn}
+      <div style="text-align:right">
+        ${r.distKm != null ? `<span style="background:#e6f8f7;color:#0b4447;padding:2px 8px;border-radius:99px;font-weight:700;font-size:11.5px">${fmtDist(r.distKm)} away</span>` : ""}
+        <div style="font-size:11.5px;margin-top:2px">${coordText}${mapLink} • ${escapeHtml(formatTs(r))}</div>
       </div>
     </div>`;
   }).join("");
 
-  listEl.querySelectorAll("[data-locate-uid]").forEach((btn) => {
-    btn.onclick = () => {
-      const uid = btn.dataset.locateUid;
-      const target = enriched.find((x) => x.user_id === uid);
-      if (!target || !target.hasCoords || !map) return;
-      document.getElementById("map")?.scrollIntoView({ behavior: "smooth", block: "center" });
-      try {
-        map.invalidateSize();
-        map.flyTo([target.lat, target.lon], 15, { duration: 0.7 });
-        setTimeout(() => { markerByUid.get(uid)?.openPopup(); }, 350);
-      } catch {}
-    };
-  });
-
-  if (bounds.length && map && (!hasInitialFit || forceFit)) {
-    try {
-      map.fitBounds(bounds, { padding: [30, 30], maxZoom: 14 });
-      hasInitialFit = true;
-    } catch {}
+  if (bounds.length && map) {
+    try { map.fitBounds(bounds, { padding: [30, 30], maxZoom: 14 }); } catch {}
   }
 }
 
@@ -317,39 +249,72 @@ function hydrateFromCache() {
       latestRows = cached.rows;
       userMap = new Map(Object.entries(cached.users || {}));
       renderRows();
-      populateShareDropdowns();
-      setInlineSync("Showing cached data • refreshing…");
     }
   } catch {}
 }
 
-function mergeAndRender(forceFit = false) {
+async function loadLocations() {
+  const t0 = performance.now();
+  setLoadStatus("Syncing in background…");
+  showPageError("");
+
+  const [locOutcome, usersOutcome, devOutcome] = await Promise.allSettled([
+    fetch(`${SUPABASE_URL}/rest/v1/live_locations?is_active=eq.true&order=updated_at_ms.desc&limit=300`, {
+      headers: {
+        apikey: SUPABASE_PUBLISHABLE_KEY,
+        Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}`,
+      },
+    }).then(async (r) => {
+      if (!r.ok) {
+        const body = await r.text().catch(() => "");
+        throw new Error(`Supabase HTTP ${r.status}: ${body.slice(0, 120)}`);
+      }
+      return r.json();
+    }),
+    getDocs(collection(db, "publicProfiles")),
+    fetchAppDevicesFromSupabase(200),
+  ]);
+
+  const errors = [];
+  if (usersOutcome.status === "fulfilled" && usersOutcome.value) {
+    userMap = new Map();
+    usersOutcome.value.docs.forEach((d) => userMap.set(d.id, d.data()));
+  } else if (usersOutcome.status === "rejected") {
+    errors.push(`Firestore profiles: ${usersOutcome.reason?.message || "unavailable"}`);
+  }
+
   const devByUid = new Map();
-  lastSupaDevs.forEach((d) => devByUid.set(d.user_id, d));
+  if (devOutcome.status === "fulfilled" && Array.isArray(devOutcome.value)) {
+    devOutcome.value.forEach((d) => devByUid.set(d.user_id, d));
+  }
 
   const formatDevLabel = (dev) => dev
     ? `${dev.device_manufacturer || ""} ${dev.device_model || ""} • v${dev.app_version_name || "?"} (${dev.app_version_code || 0})`.trim()
     : "";
 
   const locByUid = new Map();
-  // Prefer internal_map rows over chat room live-location pings; otherwise keep newest per user
-  lastSupaLocs.forEach((r) => {
-    const existing = locByUid.get(r.user_id);
-    const isInternal = r.room_id === "internal_map";
-    const existingIsInternal = existing?.room_id === "internal_map";
-    if (existing && (existingIsInternal && !isInternal)) return;
-    if (existing && existingIsInternal === isInternal && Number(existing.updated_at_ms || 0) >= Number(r.updated_at_ms || 0)) return;
-    const dev = devByUid.get(r.user_id);
-    locByUid.set(r.user_id, {
-      ...r,
-      loc_source: isInternal ? "Internal GPS" : "Last Chat Pin",
-      device_info: r.device_info || formatDevLabel(dev),
-      app_version: dev ? `v${dev.app_version_name} (${dev.app_version_code})` : "",
-      location_status: dev?.location_status || "UNKNOWN",
-      location_error: dev?.location_error || "",
-      online_dev: dev ? (Date.now() - Number(dev.last_seen_ms || 0)) < 180000 : false,
+  if (locOutcome.status === "fulfilled" && Array.isArray(locOutcome.value)) {
+    // Prefer internal_map rows over chat room live-location pings; otherwise keep newest per user
+    locOutcome.value.forEach((r) => {
+      const existing = locByUid.get(r.user_id);
+      const isInternal = r.room_id === "internal_map";
+      const existingIsInternal = existing?.room_id === "internal_map";
+      if (existing && (existingIsInternal && !isInternal)) return;
+      if (existing && existingIsInternal === isInternal && Number(existing.updated_at_ms || 0) >= Number(r.updated_at_ms || 0)) return;
+      const dev = devByUid.get(r.user_id);
+      locByUid.set(r.user_id, {
+        ...r,
+        loc_source: isInternal ? "Internal GPS" : "Last Chat Pin",
+        device_info: r.device_info || formatDevLabel(dev),
+        app_version: dev ? `v${dev.app_version_name} (${dev.app_version_code})` : "",
+        location_status: dev?.location_status || "UNKNOWN",
+        location_error: dev?.location_error || "",
+        online_dev: dev ? (Date.now() - Number(dev.last_seen_ms || 0)) < 180000 : false,
+      });
     });
-  });
+  } else if (locOutcome.status === "rejected") {
+    errors.push(locOutcome.reason?.message || "Supabase locations unavailable");
+  }
 
   devByUid.forEach((dev, uid) => {
     if (!locByUid.has(uid)) {
@@ -390,81 +355,8 @@ function mergeAndRender(forceFit = false) {
     }));
   } catch {}
 
-  renderRows(forceFit);
-  populateShareDropdowns();
-}
-
-async function loadFirestoreProfiles() {
-  if (!ownerVerified) return null;
-  const snap = await getDocs(collection(db, "publicProfiles"));
-  userMap = new Map();
-  snap.docs.forEach((d) => userMap.set(d.id, d.data()));
-  mergeAndRender(false);
-  return snap;
-}
-
-async function loadLocations(opts = {}) {
-  const forceFit = Boolean(opts?.forceFit);
-  const t0 = performance.now();
-  setLoadStatus("Syncing in background…");
-  setInlineSync("⟳ Syncing in background…");
-  beginBgSync("Syncing locations…");
-  showPageError("");
-
-  const tasks = [
-    fetch(`${SUPABASE_URL}/rest/v1/live_locations?is_active=eq.true&order=updated_at_ms.desc&limit=300`, {
-      headers: {
-        apikey: SUPABASE_PUBLISHABLE_KEY,
-        Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}`,
-      },
-    }).then(async (r) => {
-      if (!r.ok) {
-        const body = await r.text().catch(() => "");
-        throw new Error(`Supabase HTTP ${r.status}: ${body.slice(0, 120)}`);
-      }
-      return r.json();
-    }),
-    fetchAppDevicesFromSupabase(200),
-  ];
-  if (ownerVerified) tasks.push(getDocs(collection(db, "publicProfiles")));
-
-  const results = await Promise.allSettled(tasks);
-  const locOutcome = results[0];
-  const devOutcome = results[1];
-  const usersOutcome = results[2];
-
-  const errors = [];
-  if (locOutcome.status === "fulfilled" && Array.isArray(locOutcome.value)) {
-    lastSupaLocs = locOutcome.value;
-  } else if (locOutcome.status === "rejected") {
-    errors.push(locOutcome.reason?.message || "Supabase locations unavailable");
-  }
-
-  if (devOutcome.status === "fulfilled" && Array.isArray(devOutcome.value)) {
-    lastSupaDevs = devOutcome.value;
-  } else if (devOutcome.status === "rejected") {
-    errors.push(`Devices: ${devOutcome.reason?.message || "unavailable"}`);
-  }
-
-  if (usersOutcome) {
-    if (usersOutcome.status === "fulfilled" && usersOutcome.value) {
-      userMap = new Map();
-      usersOutcome.value.docs.forEach((d) => userMap.set(d.id, d.data()));
-    } else if (usersOutcome.status === "rejected") {
-      errors.push(`Firestore profiles: ${usersOutcome.reason?.message || "unavailable"}`);
-    }
-  }
-
-  mergeAndRender(forceFit);
-  const tsStr = new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-  if (errors.length) {
-    showPageError(`Background sync partial warning: ${errors.join(" | ")}`);
-    setInlineSync(`⚠ Partial sync • ${tsStr}`, "#b45309");
-    endBgSync("Locations partial", true);
-  } else {
-    setInlineSync(`✓ Updated ${tsStr}`, "#047857");
-    endBgSync();
-  }
+  renderRows();
+  if (errors.length) showPageError(`Background sync partial warning: ${errors.join(" | ")}`);
   setLoadStatus(`Synced • ${Math.round(performance.now() - t0)} ms`);
 }
 
@@ -538,28 +430,21 @@ function bindEvents() {
     applyOwnerCoords(lat, lon, "Owner (Manual)");
     showToast("Manual Owner coordinates applied!", "success");
   });
-  bind("btn-refresh-map", "onclick", () => {
-    loadLocations({ forceFit: true });
-    loadShareRules();
-  });
+  bind("btn-refresh-map", "onclick", loadLocations);
   bind("btn-export-csv", "onclick", exportCsv);
-  bind("loc-search", "oninput", () => renderRows(false));
-  bind("loc-radius", "onchange", () => renderRows(false));
-  bind("loc-status-filter", "onchange", () => renderRows(false));
+  bind("loc-search", "oninput", renderRows);
+  bind("loc-radius", "onchange", renderRows);
+  bind("loc-status-filter", "onchange", renderRows);
   bind("loc-auto", "onchange", (e) => {
     clearInterval(autoTimer);
     const ms = Number(e.target.value);
-    if (ms > 0) autoTimer = setInterval(() => loadLocations({ forceFit: false }), ms);
+    if (ms > 0) autoTimer = setInterval(loadLocations, ms);
   });
   bind("share-scope", "onchange", (e) => {
     const wrap = document.getElementById("share-viewer-wrap");
     if (wrap) wrap.style.display = e.target.value === "USER" ? "block" : "none";
   });
   bind("btn-add-share", "onclick", async () => {
-    if (!ownerUidCurrent) {
-      showToast("Verifying owner session, try again in a second.", "error");
-      return;
-    }
     const subSel = document.getElementById("share-subject");
     const scopeSel = document.getElementById("share-scope");
     const vwrSel = document.getElementById("share-viewer");
@@ -571,7 +456,6 @@ function bindEvents() {
     if (!subjectUid) { showToast("Select a user to share.", "error"); return; }
     if (viewerScope === "USER" && !viewerUid) { showToast("Select a viewer user.", "error"); return; }
     try {
-      beginBgSync("Saving live share…");
       await upsertLocationShareInSupabase({
         subjectUid,
         subjectName,
@@ -581,10 +465,8 @@ function bindEvents() {
         sharedByUid: ownerUidCurrent,
       });
       showToast(`Live location of ${subjectName} shared to ${viewerName}!`, "success");
-      await loadShareRules();
-      endBgSync("Share enabled");
+      loadShareRules();
     } catch (err) {
-      endBgSync("Share error", true);
       showToast(err.message, "error");
     }
   });
@@ -612,11 +494,9 @@ function populateShareDropdowns() {
 async function loadShareRules() {
   populateShareDropdowns();
   const listEl = document.getElementById("share-rules-list");
-  const kpiShares = document.getElementById("kpi-loc-shares");
   if (!listEl) return;
   try {
     const rules = await fetchLocationSharesFromSupabase();
-    if (kpiShares) kpiShares.textContent = String(rules.length);
     if (!rules.length) {
       listEl.innerHTML = `<div style="padding:8px 0;color:#64748b">No active user-to-user live location shares yet.</div>`;
       return;
@@ -634,48 +514,30 @@ async function loadShareRules() {
     listEl.querySelectorAll("[data-revoke-share]").forEach((btn) => {
       btn.onclick = async () => {
         try {
-          beginBgSync("Revoking share…");
           await deleteLocationShareFromSupabase(btn.dataset.revokeShare);
           showToast("Location share revoked.", "success");
-          await loadShareRules();
-          endBgSync("Share revoked");
-        } catch (err) {
-          endBgSync("Error", true);
-          showToast(err.message, "error");
-        }
+          loadShareRules();
+        } catch (err) { showToast(err.message, "error"); }
       };
     });
   } catch (err) {
-    if (kpiShares) kpiShares.textContent = "—";
     listEl.textContent = `Could not load shares: ${err.message}`;
   }
 }
 
-// Mount UI + map + cached rows + Supabase background fetch immediately while auth verifies in parallel
+// Mount UI + map + cached rows immediately while auth verifies in parallel
 bindEvents();
 initMapSafe();
 hydrateFromCache();
-loadLocations({ forceFit: false });
-loadShareRules();
 
 requireOwnerSession()
   .then(async (user) => {
     ownerUidCurrent = user.uid;
-    ownerVerified = true;
     renderShell("Location Tracking", user.email);
-    beginBgSync("Syncing profiles…");
-    try {
-      await loadFirestoreProfiles();
-      endBgSync();
-    } catch (e) {
-      endBgSync("Profiles partial", true);
-      showPageError(`Firestore profiles warning: ${e?.message || "unavailable"}`);
-    }
-    clearInterval(autoTimer);
-    const autoMs = Number(document.getElementById("loc-auto")?.value ?? 30000);
-    if (autoMs > 0) autoTimer = setInterval(() => loadLocations({ forceFit: false }), autoMs);
+    await loadLocations();
+    loadShareRules();
+    autoTimer = setInterval(loadLocations, 30000);
   })
   .catch((err) => {
-    endBgSync("Auth error", true);
     showPageError(`Session verification error: ${err?.message || "Please sign in again."}`);
   });
