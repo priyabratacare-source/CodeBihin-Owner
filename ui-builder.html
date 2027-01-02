@@ -187,6 +187,7 @@
           <div class="btn-group">
             <button id="btn-save-draft" class="btn">Save Draft</button>
             <button id="btn-toggle-disable" class="btn">Turn Off</button>
+            <button id="btn-delete-header" class="btn btn-danger">🗑 Delete</button>
             <button id="btn-publish-screen" class="btn btn-primary" style="background:#0d9488;border-color:#0d9488;font-weight:800">🚀 Publish to Phones</button>
           </div>
         </div>
@@ -236,9 +237,10 @@
           <div class="card">
             <div class="tab-strip">
               <button class="tab-pill active" data-tab="builder">✏ Edit Page</button>
+              <button class="tab-pill" data-tab="builtin">📄 App Pages</button>
               <button class="tab-pill" data-tab="theme">🎨 App Theme</button>
               <button class="tab-pill" data-tab="advanced">⚙ Advanced &amp; Rollout</button>
-              <button class="tab-pill" data-tab="versions">🕒 History &amp; Undo</button>
+              <button class="tab-pill" data-tab="versions">🕒 History &amp; Restore</button>
             </div>
 
             <!-- Main Edit Tab (Everything important visible in ONE place!) -->
@@ -309,6 +311,34 @@
               <div id="canvas-list" class="canvas-list"></div>
 
               <div id="prop-editor" class="prop-box" style="display:none"></div>
+            </div>
+
+            <!-- Built-in App Pages Tab (About, Privacy Policy, Contact Email) -->
+            <div id="tab-builtin" style="display:none">
+              <p style="font-size:12.5px;color:var(--text-secondary);margin-top:0">
+                Edit built-in Android app screens live via <code>systemSettings/global</code> — <strong>updates appear immediately without a new APK!</strong>
+              </p>
+              <div class="field-grid">
+                <div class="form-field">
+                  <label for="bi-email">Contact Us Email</label>
+                  <input id="bi-email" type="email" class="input" maxlength="160" placeholder="admin@codebihin.in" />
+                </div>
+                <div class="form-field">
+                  <label for="bi-web">Official Website (https://)</label>
+                  <input id="bi-web" type="url" class="input" maxlength="500" placeholder="https://codebihin.in" />
+                </div>
+              </div>
+              <div class="form-field" style="margin-top:8px">
+                <label for="bi-about">About CodeBihin Text</label>
+                <textarea id="bi-about" class="input" rows="3" maxlength="2000" placeholder="Official CodeBihin Messaging Platform"></textarea>
+              </div>
+              <div class="form-field" style="margin-top:8px">
+                <label for="bi-privacy">Privacy Policy Text (leave blank for default policy)</label>
+                <textarea id="bi-privacy" class="input" rows="6" maxlength="8000" placeholder="Enter custom Privacy Policy text…"></textarea>
+              </div>
+              <div style="margin-top:12px;display:flex;justify-content:flex-end;gap:8px">
+                <button id="btn-save-builtin" class="btn btn-primary" style="background:#0d9488;border-color:#0d9488">Save App Pages Live</button>
+              </div>
             </div>
 
             <!-- Global Theme Tab -->

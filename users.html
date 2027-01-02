@@ -162,6 +162,20 @@
           <label for="pm-reason">Reason / Admin Note</label>
           <input id="pm-reason" class="input" maxlength="500" placeholder="Optional reason (shown to suspended/blocked users)" />
         </div>
+        <div style="background:#f0f9ff;border:1px solid #bae6fd;border-radius:12px;padding:12px;margin:12px 0">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+            <strong style="font-size:13px;color:#0369a1">✓ Official Verification Badge (Blue Check)</strong>
+            <span id="pm-verify-state" style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:#e2e8f0;color:#475569">Not Verified</span>
+          </div>
+          <div class="form-field" style="margin-bottom:8px">
+            <label for="pm-verify-reason">Verification Reason (shown when users tap the blue badge)</label>
+            <input id="pm-verify-reason" class="input" maxlength="200" placeholder="e.g. Official team member / Verified partner" />
+          </div>
+          <div class="btn-group">
+            <button type="button" class="btn btn-primary btn-sm" id="pm-verify-btn" style="background:#1d9bf0;border-color:#1d9bf0">✓ Verify User</button>
+            <button type="button" class="btn btn-sm" id="pm-unverify-btn">Remove Verification</button>
+          </div>
+        </div>
         <div class="modal-actions" style="justify-content:space-between">
           <button class="btn btn-sm" id="pm-force-logout">Force Logout</button>
           <div class="btn-group">

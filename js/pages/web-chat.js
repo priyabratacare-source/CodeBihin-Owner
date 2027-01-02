@@ -172,6 +172,67 @@ $("emoji-popover").querySelectorAll("button").forEach((b) => {
 });
 $("btn-emoji").onclick = () => $("emoji-popover").classList.toggle("hidden");
 
+// Web-loaded Free Sticker Pack (Google Noto 512px PNG CDN + localStorage Favourites)
+const NOTO_BASE = (code) => `https://fonts.gstatic.com/s/e/notoemoji/latest/${code}/512.png`;
+const WEB_STICKERS = [
+  { label: "Laugh", url: NOTO_BASE("1f602") }, { label: "Fire", url: NOTO_BASE("1f525") },
+  { label: "100%", url: NOTO_BASE("1f4af") }, { label: "Party", url: NOTO_BASE("1f973") },
+  { label: "Cool", url: NOTO_BASE("1f60e") }, { label: "Rocket", url: NOTO_BASE("1f680") },
+  { label: "Heart", url: NOTO_BASE("2764_fe0f") }, { label: "Heart Eyes", url: NOTO_BASE("1f60d") },
+  { label: "Hug", url: NOTO_BASE("1f917") }, { label: "Rose", url: NOTO_BASE("1f339") },
+  { label: "Namaste", url: NOTO_BASE("1f64f") }, { label: "Hello", url: NOTO_BASE("1f44b") },
+  { label: "Thumbs Up", url: NOTO_BASE("1f44d") }, { label: "Clap", url: NOTO_BASE("1f44f") },
+  { label: "Congrats", url: NOTO_BASE("1f389") }, { label: "Done", url: NOTO_BASE("2705") },
+];
+const getFavStickers = () => { try { return new Set(JSON.parse(localStorage.getItem("cb_fav_stickers") || "[]")); } catch { return new Set(); } };
+const toggleFavSticker = (url) => {
+  const s = getFavStickers();
+  if (s.has(url)) s.delete(url); else s.add(url);
+  localStorage.setItem("cb_fav_stickers", JSON.stringify([...s]));
+  return s;
+};
+if ($("btn-stickers")) {
+  $("btn-stickers").onclick = () => {
+    if (!activeChat) return toast("Open a chat first.", "error");
+    const renderStickerModal = () => {
+      const favs = getFavStickers();
+      $("modal-title").textContent = "Stickers (Click to Send • ★ Favourite)";
+      $("modal-body").innerHTML = `
+        ${favs.size ? `<div style="font-size:11px;font-weight:700;color:#b45309;margin-bottom:6px">★ FAVOURITES</div>
+          <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px">
+            ${WEB_STICKERS.filter((x) => favs.has(x.url)).map((st) => `
+              <div style="position:relative;background:#fffbeb;border-radius:12px;padding:8px;text-align:center;cursor:pointer" data-send-sticker="${esc(st.url)}" data-label="${esc(st.label)}">
+                <img src="${esc(st.url)}" alt="${esc(st.label)}" style="width:52px;height:52px;object-fit:contain" />
+                <button type="button" data-fav-sticker="${esc(st.url)}" style="position:absolute;top:2px;right:4px;border:none;background:transparent;cursor:pointer;color:#f59e0b;font-size:13px">★</button>
+              </div>`).join("")}
+          </div>` : ""}
+        <div style="font-size:11px;font-weight:700;color:#64748b;margin-bottom:6px">ALL STICKERS</div>
+        <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;max-height:260px;overflow-y:auto">
+          ${WEB_STICKERS.map((st) => {
+            const isF = favs.has(st.url);
+            return `<div style="position:relative;background:#f8fafc;border-radius:12px;padding:8px;text-align:center;cursor:pointer" data-send-sticker="${esc(st.url)}" data-label="${esc(st.label)}">
+              <img src="${esc(st.url)}" alt="${esc(st.label)}" style="width:52px;height:52px;object-fit:contain" />
+              <button type="button" data-fav-sticker="${esc(st.url)}" style="position:absolute;top:2px;right:4px;border:none;background:transparent;cursor:pointer;color:${isF ? "#f59e0b" : "#94a3b8"};font-size:13px">${isF ? "★" : "☆"}</button>
+            </div>`;
+          }).join("")}
+        </div>`;
+      $("modal-body").querySelectorAll("[data-fav-sticker]").forEach((fb) => {
+        fb.onclick = (ev) => { ev.stopPropagation(); toggleFavSticker(fb.dataset.favSticker); renderStickerModal(); };
+      });
+      $("modal-body").querySelectorAll("[data-send-sticker]").forEach((card) => {
+        card.onclick = async () => {
+          $("modal-bg").classList.add("hidden");
+          try {
+            await sendMessagePayload({ text: card.dataset.label || "Sticker", messageType: "STICKER", mediaUrl: card.dataset.sendSticker, mediaName: card.dataset.label });
+          } catch (err) { toast(humanPermError("Sticker", err), "error"); }
+        };
+      });
+    };
+    renderStickerModal();
+    $("modal-bg").classList.remove("hidden");
+  };
+}
+
 function showDesktopNotif(title, body) {
   if (!("Notification" in window) || Notification.permission !== "granted") return;
   if (document.visibilityState === "visible") return;
@@ -646,6 +707,31 @@ function openChat(target) {
     }).catch(() => {});
   }
 
+  if (!blockReason && target.kind === "dm" && target.peerUid) {
+    const pairKey = [currentUser.uid, target.peerUid].sort().join("_");
+    Promise.all([
+      getDoc(doc(db, "userBlocks", `${currentUser.uid}_${target.peerUid}`)).catch(() => null),
+      getDoc(doc(db, "userBlocks", `${target.peerUid}_${currentUser.uid}`)).catch(() => null),
+      getDoc(doc(db, "adminContactRestrictions", pairKey)).catch(() => null),
+    ]).then(([myB, peerB, admR]) => {
+      if (activeChat?.id !== target.id) return;
+      const bMe = myB?.exists?.() && myB.data()?.active === true;
+      const bPeer = peerB?.exists?.() && peerB.data()?.active === true;
+      const aRes = admR?.exists?.() && admR.data()?.active === true;
+      if (bMe || bPeer || aRes) {
+        $("composer").classList.add("hidden");
+        $("btn-call-audio").classList.add("hidden");
+        $("btn-call-video").classList.add("hidden");
+        $("app-notice").textContent = aRes
+          ? "Communication between these accounts is restricted by administration."
+          : bPeer
+          ? `You are blocked by ${target.title}. Message sending and calling are locked.`
+          : `You blocked ${target.title}. Unblock to resume messages and calls.`;
+        $("app-notice").classList.remove("hidden");
+      }
+    }).catch(() => {});
+  }
+
   $("composer").classList.toggle("hidden", !!blockReason);
   if (blockReason) {
     $("app-notice").textContent = blockReason;
@@ -703,6 +789,20 @@ function renderMessages(msgs) {
   el.innerHTML = shown.map((m) => {
     const isMine = (m.senderUid || m.senderId) === currentUser.uid;
     const type = m.messageType || "TEXT";
+    const senderLabel = activeChat?.kind === "group" && !isMine ? `<div class="bubble-sender">${esc(m.senderName || "Member")}</div>` : "";
+    const reacts = m.reactions && Object.keys(m.reactions).length ? `<div style="font-size:12px;margin-top:2px">${Object.values(m.reactions).map((v) => esc(v)).join(" ")}</div>` : "";
+    const groupActions = activeChat?.kind === "group" && !m.deletedForEveryone
+      ? `<span class="react-bar"><button data-react="👍" data-mid="${esc(m.id)}">👍</button><button data-react="❤️" data-mid="${esc(m.id)}">❤️</button>${isMine ? `<button data-del="${esc(m.id)}" title="Delete">🗑️</button>` : ""}</span>`
+      : "";
+    if (type === "STICKER" && m.mediaUrl && String(m.mediaUrl).startsWith("https://fonts.gstatic.com/s/e/notoemoji/")) {
+      return `
+        <div class="bubble-wrap ${isMine ? "mine" : "theirs"}">
+          ${senderLabel}
+          <img src="${esc(m.mediaUrl)}" alt="${esc(m.text || "Sticker")}" style="width:128px;height:128px;object-fit:contain;background:transparent" />
+          ${reacts}
+          <div class="bubble-meta">${fmtTime(m.createdAtMs)} ${isMine && m.status === "READ" ? "✓✓" : isMine ? "✓" : ""} ${groupActions}</div>
+        </div>`;
+    }
     let body = esc(m.text || "");
     if (type === "IMAGE" && m.mediaUrl) {
       body = `<div>${esc(m.text || "Photo")}</div><a href="${esc(m.mediaUrl)}" target="_blank" rel="noopener"><img src="${esc(m.mediaUrl)}" alt="Photo" /></a>`;
@@ -713,11 +813,6 @@ function renderMessages(msgs) {
     } else if (type === "LOCATION" && m.mediaUrl) {
       body = `📍 <a href="${esc(m.mediaUrl)}" target="_blank" rel="noopener">${esc(m.text || "Open Live Location")}</a>`;
     }
-    const senderLabel = activeChat?.kind === "group" && !isMine ? `<div class="bubble-sender">${esc(m.senderName || "Member")}</div>` : "";
-    const reacts = m.reactions && Object.keys(m.reactions).length ? `<div style="font-size:12px;margin-top:2px">${Object.values(m.reactions).map((v) => esc(v)).join(" ")}</div>` : "";
-    const groupActions = activeChat?.kind === "group" && !m.deletedForEveryone
-      ? `<span class="react-bar"><button data-react="👍" data-mid="${esc(m.id)}">👍</button><button data-react="❤️" data-mid="${esc(m.id)}">❤️</button>${isMine ? `<button data-del="${esc(m.id)}" title="Delete">🗑️</button>` : ""}</span>`
-      : "";
     return `
       <div class="bubble-wrap ${isMine ? "mine" : "theirs"}">
         <div class="bubble">${senderLabel}${body}</div>
@@ -937,12 +1032,22 @@ async function acquireMedia(isVideo) {
   }
 }
 
+let activeCallMode = "VDO";
+function buildVdoRoomUrl(callId, isVideo, label) {
+  const clean = String(callId || "").replace(/[^a-zA-Z0-9]/g, "").slice(0, 28) || "room";
+  const safeLabel = encodeURIComponent(String(label || "User").trim().slice(0, 24) || "User");
+  const mode = isVideo ? "&quality=1&fps=24" : "&novideo&ad=1";
+  return `https://vdo.ninja/?room=cb_${clean}&autostart&cleanoutput&label=${safeLabel}&meshcast=0&noap=0${mode}`;
+}
+
 function cleanupCall() {
   clearInterval(callTimerInt); callTimerInt = null; callSeconds = 0;
   if (unsubActiveCall) { unsubActiveCall(); unsubActiveCall = null; }
   unsubIce.forEach((u) => u && u()); unsubIce = [];
   if (pc) { try { pc.close(); } catch {} pc = null; }
   if (localStream) { localStream.getTracks().forEach((t) => t.stop()); localStream = null; }
+  const vdoFrame = $("vdo-call-frame");
+  if (vdoFrame) { vdoFrame.src = "about:blank"; vdoFrame.classList.add("hidden"); }
   activeCallId = null;
   isMicMuted = false; isCamOff = false;
   $("call-overlay").classList.add("hidden");
@@ -992,8 +1097,24 @@ async function setupPeerConnection(callId, isCaller) {
   }, () => {}));
 }
 
+function mountVdoFrame(callId, isVideo) {
+  const vdoFrame = $("vdo-call-frame");
+  if (!vdoFrame) return;
+  activeCallMode = "VDO";
+  $("remote-video").classList.add("hidden");
+  $("local-video").classList.add("hidden");
+  $("call-avatar-wrap").classList.add("hidden");
+  vdoFrame.src = buildVdoRoomUrl(callId, isVideo, myProfile?.displayName || "User");
+  vdoFrame.classList.remove("hidden");
+  $("call-perm-badge").textContent = isVideo ? "🟢 Free HD Video (VDO.Ninja)" : "🟢 Free HD Voice (VDO.Ninja)";
+  const modeBtn = $("call-mode-toggle");
+  if (modeBtn) modeBtn.textContent = "⇄ Direct WebRTC";
+  startCallTimer();
+}
+
 async function openCallScreen({ callId, peerUid, peerName, isVideo, isIncoming }) {
   activeCallId = callId;
+  activeCallMode = "VDO";
   $("call-peer-name").textContent = peerName;
   $("call-avatar-letter").textContent = (peerName || "U").slice(0, 1).toUpperCase();
   $("call-id-pill").textContent = `ID: ${callId.slice(0, 8)}`;
@@ -1001,6 +1122,26 @@ async function openCallScreen({ callId, peerUid, peerName, isVideo, isIncoming }
   $("call-accept-btn").classList.toggle("hidden", !isIncoming);
   $("call-cam-btn").classList.toggle("hidden", !isVideo);
   $("call-overlay").classList.remove("hidden");
+  $("vdo-call-frame")?.classList.add("hidden");
+  const modeBtn = $("call-mode-toggle");
+  if (modeBtn) {
+    modeBtn.textContent = "⇄ Direct WebRTC";
+    modeBtn.onclick = async () => {
+      if (activeCallMode === "VDO") {
+        const f = $("vdo-call-frame");
+        if (f) { f.src = "about:blank"; f.classList.add("hidden"); }
+        $("call-avatar-wrap").classList.remove("hidden");
+        activeCallMode = "WEBRTC";
+        modeBtn.textContent = "⚡ Free HD";
+        await acquireMedia(isVideo);
+        await setupPeerConnection(callId, !isIncoming);
+      } else {
+        if (pc) { try { pc.close(); } catch {} pc = null; }
+        if (localStream) { localStream.getTracks().forEach((t) => t.stop()); localStream = null; }
+        mountVdoFrame(callId, isVideo);
+      }
+    };
+  }
 
   $("call-retry-perm").onclick = () => acquireMedia(isVideo);
   $("call-min-btn").onclick = () => $("call-overlay").classList.toggle("minimized");
@@ -1054,30 +1195,12 @@ async function openCallScreen({ callId, peerUid, peerName, isVideo, isIncoming }
   if (isIncoming) {
     $("call-accept-btn").onclick = async () => {
       $("call-accept-btn").classList.add("hidden");
-      await acquireMedia(isVideo);
-      await setupPeerConnection(callId, false);
-      const snap = await getDoc(doc(db, "calls", callId));
-      const offer = snap.data()?.offer;
-      if (offer && pc) {
-        await pc.setRemoteDescription(new RTCSessionDescription(offer));
-        const answer = await pc.createAnswer();
-        await pc.setLocalDescription(answer);
-        currentCallStatus = "CONNECTED";
-        await updateDoc(doc(db, "calls", callId), { answer: { type: answer.type, sdp: answer.sdp }, status: "CONNECTED", updatedAtMs: Date.now() });
-      } else {
-        currentCallStatus = "CONNECTED";
-        await updateDoc(doc(db, "calls", callId), { status: "CONNECTED", updatedAtMs: Date.now() });
-      }
-      startCallTimer();
+      currentCallStatus = "CONNECTED";
+      await updateDoc(doc(db, "calls", callId), { status: "CONNECTED", updatedAtMs: Date.now() }).catch(() => {});
+      mountVdoFrame(callId, isVideo);
     };
   } else {
-    await acquireMedia(isVideo);
-    await setupPeerConnection(callId, true);
-    if (pc) {
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
-      await updateDoc(doc(db, "calls", callId), { offer: { type: offer.type, sdp: offer.sdp } }).catch(() => {});
-    }
+    mountVdoFrame(callId, isVideo);
   }
 }
 
@@ -1099,26 +1222,38 @@ $("btn-call-video").onclick = () => activeChat?.kind === "dm" && startOutgoingCa
 
 // 7. WhatsApp-Style Status Creator & Story Viewer
 const BG_SWATCHES = ["linear-gradient(135deg,#0b4447,#19b5af)", "linear-gradient(135deg,#1d4ed8,#38bdf8)", "linear-gradient(135deg,#7c3aed,#ec4899)", "linear-gradient(135deg,#ea580c,#facc15)", "linear-gradient(135deg,#0f172a,#334155)"];
+let previewAudioObj = null;
+function stopMusicPreview() {
+  if (previewAudioObj) {
+    try { previewAudioObj.pause(); previewAudioObj.src = ""; } catch {}
+    previewAudioObj = null;
+  }
+}
+
 function openPostStatusModal() {
+  stopMusicPreview();
   let chosenBg = BG_SWATCHES[0];
   let chosenMusic = null;
-  $("modal-title").textContent = "Post 24h Status (Text, Photo & Music)";
+  let playingUrl = "";
+  $("modal-title").textContent = "Post 24h Status (Text, Photo, Video & Music)";
   $("modal-body").innerHTML = `
     <div class="field"><label>Caption / Text Status</label><textarea id="st-text" rows="2" maxlength="300" placeholder="What's on your mind?"></textarea></div>
     <div class="swatch-row">${BG_SWATCHES.map((g, i) => `<div class="swatch ${i === 0 ? "active" : ""}" data-bg="${esc(g)}" style="background:${g}"></div>`).join("")}</div>
     <div class="field">
-      <label>Add Music (Free Internet Search)</label>
+      <label>Add Music (Search, Preview &amp; Set Track)</label>
       <div style="display:flex;gap:6px">
         <input id="st-music-q" class="input" placeholder="Search song or artist…" />
         <button type="button" id="st-music-btn" class="btn btn-ghost" style="white-space:nowrap">🔍 Search</button>
       </div>
       <div id="st-music-picked" style="font-size:12px;color:var(--cyan-dark);font-weight:700;margin-top:4px"></div>
-      <div id="st-music-results" style="display:grid;gap:4px;margin-top:6px;max-height:130px;overflow-y:auto"></div>
+      <div id="st-music-results" style="display:grid;gap:5px;margin-top:6px;max-height:150px;overflow-y:auto"></div>
     </div>
     <button id="st-post-text" class="btn btn-primary" style="width:100%;margin-bottom:10px">Post Text Status</button>
     <hr style="border:none;border-top:1px solid var(--border);margin:8px 0" />
     <div class="field"><label>Or Photo Status (Supabase)</label><input id="st-photo" type="file" accept="image/*" class="input" /></div>
-    <button id="st-post-photo" class="btn btn-ghost" style="width:100%">Upload Photo Status</button>
+    <button id="st-post-photo" class="btn btn-ghost" style="width:100%;margin-bottom:8px">Upload Photo Status</button>
+    <div class="field"><label>Or Video Status (Supabase, max 25 MB)</label><input id="st-video" type="file" accept="video/*" class="input" /></div>
+    <button id="st-post-video" class="btn btn-ghost" style="width:100%">Upload Video Status</button>
   `;
   $("modal-bg").classList.remove("hidden");
   $("modal-body").querySelectorAll(".swatch").forEach((sw) => {
@@ -1138,13 +1273,36 @@ function openPostStatusModal() {
       const tracks = (json.results || []).filter((t) => String(t.previewUrl || "").startsWith("https://"));
       if (!tracks.length) { resEl.textContent = "No songs found."; return; }
       resEl.innerHTML = tracks.map((t, idx) => `
-        <button type="button" data-track-idx="${idx}" class="btn btn-ghost" style="justify-content:space-between;text-align:left;padding:6px 10px;font-size:12px">
-          <span>🎵 ${esc(t.trackName)} — <span style="opacity:0.75">${esc(t.artistName)}</span></span>
-          <span style="color:var(--cyan-dark)">+ Add</span>
-        </button>
+        <div style="display:flex;align-items:center;gap:6px;background:#f8fafc;border:1px solid var(--border);border-radius:10px;padding:6px 8px">
+          <button type="button" data-play-idx="${idx}" class="btn btn-ghost" style="padding:4px 8px;font-size:12px">▶</button>
+          <div style="flex:1;min-width:0;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+            <strong>${esc(t.trackName)}</strong> — <span style="opacity:0.75">${esc(t.artistName)}</span>
+          </div>
+          <button type="button" data-track-idx="${idx}" class="btn btn-primary" style="padding:4px 9px;font-size:11px;white-space:nowrap">Set Track</button>
+        </div>
       `).join("");
+      resEl.querySelectorAll("[data-play-idx]").forEach((pbtn) => {
+        pbtn.onclick = () => {
+          const t = tracks[Number(pbtn.dataset.playIdx)];
+          if (playingUrl === t.previewUrl) {
+            stopMusicPreview();
+            playingUrl = "";
+            pbtn.textContent = "▶";
+            return;
+          }
+          stopMusicPreview();
+          resEl.querySelectorAll("[data-play-idx]").forEach((b) => { b.textContent = "▶"; });
+          playingUrl = t.previewUrl;
+          previewAudioObj = new Audio(t.previewUrl);
+          previewAudioObj.play().catch(() => {});
+          previewAudioObj.onended = () => { playingUrl = ""; pbtn.textContent = "▶"; };
+          pbtn.textContent = "⏸";
+        };
+      });
       resEl.querySelectorAll("[data-track-idx]").forEach((btn) => {
         btn.onclick = () => {
+          stopMusicPreview();
+          playingUrl = "";
           const t = tracks[Number(btn.dataset.trackIdx)];
           chosenMusic = { musicTitle: t.trackName, musicArtist: t.artistName, musicUrl: t.previewUrl };
           $("st-music-picked").textContent = `Selected: 🎵 ${t.trackName} — ${t.artistName}`;
@@ -1156,14 +1314,13 @@ function openPostStatusModal() {
     }
   };
   const postStatusWithInbox = async (payload) => {
+    stopMusicPreview();
     const sRef = doc(collection(db, "statuses"));
     await setDoc(sRef, payload);
     const blocked = new Set();
     try {
-      const bSnap = await getDocs(query(collection(db, "userBlocks"), where("blockerUid", "==", currentUser.uid)));
-      bSnap.docs.forEach((d) => {
-        if (d.data()?.active === true && d.data()?.blockedUid) blocked.add(d.data().blockedUid);
-      });
+      const bOut = await getDocs(query(collection(db, "userBlocks"), where("blockerUid", "==", currentUser.uid)));
+      bOut.docs.forEach((d) => { if (d.data()?.active === true && d.data()?.blockedUid) blocked.add(d.data().blockedUid); });
     } catch {}
     try {
       const pSnap = await getDocs(query(collection(db, "publicProfiles"), where("accountStatus", "==", "APPROVED")));
@@ -1203,6 +1360,23 @@ function openPostStatusModal() {
       toast("Photo status posted!", "success");
     } catch (err) { toast(humanPermError("Photo Status", err), "error"); }
   };
+  $("st-post-video").onclick = async () => {
+    const file = $("st-video").files?.[0];
+    if (!file) return toast("Choose a video file.", "error");
+    if (file.size > 25 * 1024 * 1024) return toast("Status video must be under 25 MB.", "error");
+    try {
+      toast("Uploading status video…");
+      const up = await uploadToSupabase("chat-media", `status_${currentUser.uid}`, file);
+      await registerMediaInFirebase(up, "chat-media", file.type || "video/mp4");
+      const now = Date.now();
+      await postStatusWithInbox({
+        uid: currentUser.uid, displayName: myProfile?.displayName || "User", type: "VIDEO",
+        text: $("st-text").value.trim(), bgColor: chosenBg, mediaUrl: up.publicUrl, ...musicFields(), createdAtMs: now, expiresAtMs: now + 86400000,
+      });
+      $("modal-bg").classList.add("hidden");
+      toast("Video status posted!", "success");
+    } catch (err) { toast(humanPermError("Video Status", err), "error"); }
+  };
 }
 
 let activeStoryAudio = null;
@@ -1216,6 +1390,7 @@ function stopStoryAudio() {
 function showStoryAt(idx) {
   clearInterval(storyTimer);
   stopStoryAudio();
+  stopMusicPreview();
   if (idx >= storyQueue.length) { $("story-overlay").classList.add("hidden"); return; }
   storyIndex = idx;
   const s = storyQueue[idx];
@@ -1236,7 +1411,9 @@ function showStoryAt(idx) {
   }
   $("story-delete").classList.toggle("hidden", s.uid !== currentUser.uid);
   const captionOverlay = s.text ? `<div style="position:relative;z-index:2;background:${s.mediaUrl ? "rgba(0,0,0,0.48)" : "transparent"};padding:12px 16px;border-radius:14px">${esc(s.text)}</div>` : "";
-  $("story-content").innerHTML = s.type === "IMAGE" && s.mediaUrl
+  $("story-content").innerHTML = s.type === "VIDEO" && s.mediaUrl
+    ? `<video src="${esc(s.mediaUrl)}" controls autoplay loop playsinline style="max-width:100%;max-height:62vh;border-radius:14px"></video>${captionOverlay}`
+    : s.type === "IMAGE" && s.mediaUrl
     ? `<img src="${esc(s.mediaUrl)}" alt="Status" />${captionOverlay}`
     : `<div style="position:relative;z-index:2">${esc(s.text || "")}</div>`;
   if (s.musicUrl && String(s.musicUrl).startsWith("https://")) {
@@ -1248,6 +1425,11 @@ function showStoryAt(idx) {
     try {
       stopStoryAudio();
       await updateDoc(doc(db, "statuses", s.id), { deleted: true });
+      getDocs(query(collection(db, "publicProfiles"), where("accountStatus", "==", "APPROVED")))
+        .then((pSnap) => Promise.allSettled(
+          pSnap.docs.filter((d) => d.id && d.id !== currentUser.uid)
+            .map((d) => deleteDoc(doc(db, "statusInbox", d.id, "items", s.id)))
+        )).catch(() => {});
       $("story-overlay").classList.add("hidden");
       toast("Status deleted.", "success");
     } catch (err) { toast(humanPermError("Delete Status", err), "error"); }
@@ -1262,11 +1444,12 @@ function showStoryAt(idx) {
   }
   let pct = 0;
   $("story-progress-fill").style.width = "0%";
+  const stepMs = s.type === "VIDEO" ? 300 : 100;
   storyTimer = setInterval(() => {
     pct += 2;
     $("story-progress-fill").style.width = `${pct}%`;
     if (pct >= 100) showStoryAt(storyIndex + 1);
-  }, 100);
+  }, stepMs);
 }
 
 function openStoryViewer(list) {

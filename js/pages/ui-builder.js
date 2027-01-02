@@ -764,6 +764,49 @@ function loadTemplate(tpl) {
   showToast(`Loaded "${tpl.name}" template! Edit anything, then click Publish to Phones.`, "success");
 }
 
+async function loadBuiltinPages() {
+  try {
+    const snap = await getDoc(doc(db, "systemSettings", "global"));
+    const d = snap.exists() ? snap.data() : {};
+    if ($("bi-email")) $("bi-email").value = d.contactEmail || "";
+    if ($("bi-web")) $("bi-web").value = d.appWebsiteUrl || "";
+    if ($("bi-about")) $("bi-about").value = d.aboutText || "";
+    if ($("bi-privacy")) $("bi-privacy").value = d.privacyPolicyText || "";
+  } catch (e) {
+    console.warn("builtin pages load:", e.message);
+  }
+}
+
+async function runDeleteActiveScreen() {
+  if (!activeScreen?.screenId) return;
+  const ok = await confirmDialog({
+    title: `Delete "${activeScreen.name}"?`,
+    message: "This removes the page from all phones immediately. Your chats stay completely safe.",
+    confirmLabel: "Delete Page",
+    danger: true,
+  });
+  if (!ok?.confirmed) return;
+  beginBgSync("Deleting page…");
+  try {
+    await deleteDoc(doc(db, "ui_screens", activeScreen.screenId));
+    await logDibAudit("SCREEN_DELETED", activeScreen.screenId, activeScreen.name);
+    const deletedName = activeScreen.name;
+    allScreens = allScreens.filter((s) => s.screenId !== activeScreen.screenId);
+    currentVersion++;
+    await syncNavAndConfig();
+    await broadcastScreensSnapshot(`Removed page: ${deletedName}`, deletedName).catch(() => {});
+    activeScreen = allScreens[0] ? structuredClone(allScreens[0]) : templateServices();
+    selectedCompIdx = activeScreen.components?.length ? 0 : -1;
+    syncFormFromActive(); renderScreensList(); renderCanvas(); renderPropEditor(); renderPreview();
+    setLiveBanner(`🗑 Removed "${escapeHtml(deletedName)}" from Android apps.`);
+    showToast("Page deleted.", "success");
+    endBgSync("Deleted");
+  } catch (err) {
+    endBgSync("Delete failed", true);
+    showToast(err.message, "error");
+  }
+}
+
 // Pre-render sidebar & topbar immediately before async owner check
 renderShell("App Screen Builder", sessionStorage.getItem("cb_owner_email") || "Verifying owner…", { skipBadges: true });
 
@@ -783,16 +826,57 @@ requireOwnerSession().then(async (user) => {
     }
   };
 
-  // Tabs
+  // Tabs (including Built-in App Pages!)
   document.querySelectorAll(".tab-pill").forEach((btn) => {
     btn.onclick = () => {
       document.querySelectorAll(".tab-pill").forEach((x) => x.classList.remove("active"));
       btn.classList.add("active");
-      ["builder", "theme", "advanced", "versions"].forEach((t) => {
-        $(`tab-${t}`).style.display = t === btn.dataset.tab ? "block" : "none";
+      ["builder", "builtin", "theme", "advanced", "versions"].forEach((t) => {
+        const panel = $(`tab-${t}`);
+        if (panel) panel.style.display = t === btn.dataset.tab ? "block" : "none";
       });
       if (btn.dataset.tab === "versions") loadVersionsAndAudit();
+      if (btn.dataset.tab === "builtin") loadBuiltinPages();
     };
+  });
+
+  $("btn-save-builtin")?.addEventListener("click", async () => {
+    const contactEmail = $("bi-email")?.value.trim() || "";
+    const appWebsiteUrl = $("bi-web")?.value.trim() || "";
+    const aboutText = $("bi-about")?.value.trim() || "";
+    const privacyPolicyText = $("bi-privacy")?.value.trim() || "";
+    if (contactEmail && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(contactEmail)) {
+      showToast("Enter a valid contact email address.", "error"); return;
+    }
+    if (appWebsiteUrl && (!/^https:\/\/[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(\/[^\s]*)?$/.test(appWebsiteUrl) || appWebsiteUrl.includes(".."))) {
+      showToast("Website URL must be a valid https:// domain URL.", "error"); return;
+    }
+    beginBgSync("Saving app pages live…");
+    try {
+      const gRef = doc(db, "systemSettings", "global");
+      const gSnap = await getDoc(gRef);
+      const baseDefaults = gSnap.exists() ? {} : {
+        requireApproval: true,
+        registrationEnabled: true,
+        messagingEnabled: true,
+        maintenanceMode: false,
+      };
+      await setDoc(gRef, {
+        ...baseDefaults,
+        contactEmail,
+        appWebsiteUrl,
+        aboutText,
+        privacyPolicyText,
+        updatedAt: serverTimestamp(),
+      }, { merge: true });
+      await logDibAudit("BUILTIN_PAGES_UPDATED", "global", `Updated About/Privacy/Contact (${contactEmail || "default"})`);
+      setLiveBanner("✅ Built-in About, Privacy Policy, and Contact Email saved live for all phones!");
+      showToast("Built-in app pages updated live!", "success");
+      endBgSync("Saved");
+    } catch (err) {
+      endBgSync("Save failed", true);
+      showToast(err.message, "error");
+    }
   });
 
   // Visual "Where should this page show?" pills
@@ -817,36 +901,8 @@ requireOwnerSession().then(async (user) => {
   $("btn-save-draft").onclick = () => saveScreen("DRAFT");
   $("btn-publish-screen").onclick = () => saveScreen("PUBLISHED");
   $("btn-toggle-disable").onclick = () => saveScreen(activeScreen?.status === "DISABLED" ? "PUBLISHED" : "DISABLED");
-
-  $("btn-delete-screen").onclick = async () => {
-    if (!activeScreen?.screenId) return;
-    const ok = await confirmDialog({
-      title: `Delete "${activeScreen.name}"?`,
-      message: "This removes the page from all phones immediately. Your chats stay completely safe.",
-      confirmLabel: "Delete Page",
-      danger: true,
-    });
-    if (!ok?.confirmed) return;
-    beginBgSync("Deleting page…");
-    try {
-      await deleteDoc(doc(db, "ui_screens", activeScreen.screenId));
-      await logDibAudit("SCREEN_DELETED", activeScreen.screenId, activeScreen.name);
-      const deletedName = activeScreen.name;
-      allScreens = allScreens.filter((s) => s.screenId !== activeScreen.screenId);
-      currentVersion++;
-      await syncNavAndConfig();
-      await broadcastScreensSnapshot(`Removed page: ${deletedName}`, deletedName).catch(() => {});
-      activeScreen = allScreens[0] ? structuredClone(allScreens[0]) : templateServices();
-      selectedCompIdx = activeScreen.components?.length ? 0 : -1;
-      syncFormFromActive(); renderScreensList(); renderCanvas(); renderPropEditor(); renderPreview();
-      setLiveBanner(`🗑 Removed "${escapeHtml(deletedName)}" from Android apps.`);
-      showToast("Page deleted.", "success");
-      endBgSync("Deleted");
-    } catch (err) {
-      endBgSync("Delete failed", true);
-      showToast(err.message, "error");
-    }
-  };
+  $("btn-delete-screen").onclick = runDeleteActiveScreen;
+  $("btn-delete-header")?.addEventListener("click", runDeleteActiveScreen);
 
   $("btn-save-theme").onclick = async () => {
     beginBgSync("Saving theme…");
@@ -881,6 +937,7 @@ requireOwnerSession().then(async (user) => {
   beginBgSync("Loading pages…");
   try {
     await loadAllScreens();
+    await loadBuiltinPages();
     await syncNavAndConfig();
     endBgSync();
   } catch (err) {

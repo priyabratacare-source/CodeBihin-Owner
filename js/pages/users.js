@@ -9,6 +9,7 @@ import {
   updateUserProfileOwner,
   deleteUserAccount,
   createOwnerVerifiedUser,
+  verifyUserProfile,
 } from "../owner-api.js";
 import { renderShell, escapeHtml, formatDate, showToast, confirmDialog } from "../layout.js";
 
@@ -130,6 +131,29 @@ function openProfileModal(u, initialTab = "profile") {
   document.getElementById("pm-phone").value = u.phone || "";
   document.getElementById("pm-status").value = st;
   document.getElementById("pm-reason").value = u.blockReason || u.suspendReason || u.rejectionReason || "";
+  const vState = document.getElementById("pm-verify-state");
+  const vReason = document.getElementById("pm-verify-reason");
+  const vBtn = document.getElementById("pm-verify-btn");
+  const unvBtn = document.getElementById("pm-unverify-btn");
+  if (vReason) vReason.value = u.verifiedReason || "";
+  const isOwnerUser = u.uid === "hSh58t8r50XwkEpqyYxkMtYQdux2" || String(u.email || "").toLowerCase() === "priyabratapatra2007@gmail.com";
+  if (vState) {
+    if (isOwnerUser) {
+      vState.textContent = "★ Owner Verified (Gold)";
+      vState.style.background = "#fef3c7";
+      vState.style.color = "#b45309";
+    } else if (u.verified === true) {
+      vState.textContent = "✓ Official User Verified";
+      vState.style.background = "#e0f2fe";
+      vState.style.color = "#0369a1";
+    } else {
+      vState.textContent = "Not Verified";
+      vState.style.background = "#e2e8f0";
+      vState.style.color = "#475569";
+    }
+  }
+  if (vBtn) vBtn.style.display = isOwnerUser ? "none" : "inline-flex";
+  if (unvBtn) unvBtn.style.display = (!isOwnerUser && u.verified === true) ? "inline-flex" : "none";
   document.getElementById("profile-modal").classList.add("open");
   switchTab(initialTab);
 }
@@ -188,13 +212,19 @@ function render() {
 
   tbody.innerHTML = rows.map((u) => {
     const st = u.accountStatus || "PENDING_APPROVAL";
+    const isOwnerRow = u.uid === "hSh58t8r50XwkEpqyYxkMtYQdux2" || String(u.email || "").toLowerCase() === "priyabratapatra2007@gmail.com";
+    const badgeHtml = isOwnerRow
+      ? ` <span title="Owner Verified" style="color:#f59e0b;font-weight:900">★</span>`
+      : u.verified === true
+      ? ` <span title="Official User Verified${u.verifiedReason ? ": " + escapeHtml(u.verifiedReason) : ""}" style="color:#1d9bf0;font-weight:900">✓</span>`
+      : "";
     const rawPhone = u.phone || u.phoneE164Masked || "";
     const phoneCell = rawPhone
       ? `<span class="phone-chip">📱 ${escapeHtml(rawPhone)} <button type="button" class="phone-copy-btn" data-copy-phone="${escapeHtml(rawPhone)}">Copy</button></span>`
       : `<span style="color:#94a3b8;font-size:12px">Not added</span>`;
     return `
       <tr>
-        <td style="cursor:pointer" data-edit="${escapeHtml(u.uid)}"><strong style="color:#0b4447">${escapeHtml(u.displayName || "Unnamed")}</strong><div style="font-size:11px;color:#64748b;font-family:ui-monospace,monospace">${escapeHtml(u.uid)}</div></td>
+        <td style="cursor:pointer" data-edit="${escapeHtml(u.uid)}"><strong style="color:#0b4447">${escapeHtml(u.displayName || "Unnamed")}${badgeHtml}</strong><div style="font-size:11px;color:#64748b;font-family:ui-monospace,monospace">${escapeHtml(u.uid)}</div></td>
         <td>${escapeHtml(u.email)}</td>
         <td>${phoneCell}</td>
         <td><span class="status-pill status-${escapeHtml(st)}">${escapeHtml(st)}</span></td>
@@ -373,5 +403,24 @@ async function loadData() {
       await loadData();
     } catch (e) { showToast(e.message, "error"); }
   };
+  document.getElementById("pm-verify-btn")?.addEventListener("click", async () => {
+    if (!editingUser) return;
+    const reason = document.getElementById("pm-verify-reason")?.value.trim() || "";
+    try {
+      await verifyUserProfile(editingUser.uid, { verified: true, reason });
+      showToast(`Official Blue Badge granted to ${editingUser.displayName || "user"}!`, "success");
+      closeProfileModal();
+      await loadData();
+    } catch (e) { showToast(e.message, "error"); }
+  });
+  document.getElementById("pm-unverify-btn")?.addEventListener("click", async () => {
+    if (!editingUser) return;
+    try {
+      await verifyUserProfile(editingUser.uid, { verified: false, reason: "Verification removed by owner." });
+      showToast("Verification badge removed.", "success");
+      closeProfileModal();
+      await loadData();
+    } catch (e) { showToast(e.message, "error"); }
+  });
   await loadData();
 })().catch((e) => showToast(e.message, "error"));

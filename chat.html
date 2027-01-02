@@ -678,6 +678,7 @@
         <input type="file" id="pick-image" accept="image/*" class="hidden" />
         <input type="file" id="pick-file" class="hidden" />
         <button type="button" class="icon-btn" id="btn-emoji" title="Emoji">😊</button>
+        <button type="button" class="icon-btn" id="btn-stickers" title="Stickers">🏷️</button>
         <button type="button" class="icon-btn" id="btn-attach-img" title="Upload Image (Supabase)">🖼️</button>
         <button type="button" class="icon-btn" id="btn-attach-file" title="Upload File/PDF (Supabase)">📎</button>
         <button type="button" class="icon-btn" id="btn-share-loc" title="Share Live Location (Supabase)">📍</button>
@@ -688,17 +689,19 @@
     </main>
   </div>
 
-  <!-- Smooth Full-Screen WebRTC Calling Overlay -->
+  <!-- Smooth Full-Screen WebRTC / Free HD (VDO.Ninja) Calling Overlay -->
   <div id="call-overlay" class="call-overlay hidden">
     <div style="width:100%;max-width:960px;display:flex;align-items:center;justify-content:space-between;gap:12px">
-      <div class="call-perm-pill" id="call-perm-badge">🔒 Requesting Mic &amp; Camera…</div>
+      <div class="call-perm-pill" id="call-perm-badge">🔒 Free HD Call (VDO.Ninja)</div>
       <div style="display:flex;gap:8px;align-items:center">
+        <button class="icon-btn" id="call-mode-toggle" title="Switch Free HD / Direct WebRTC" style="width:auto;padding:0 10px;font-size:11.5px;background:rgba(25,181,175,0.28);border-color:rgba(94,234,212,0.45);color:#fff">⚡ Free HD</button>
         <span style="font-size:12px;opacity:0.75" id="call-id-pill"></span>
         <button class="icon-btn" id="call-min-btn" title="Minimize / Maximize" style="background:rgba(255,255,255,0.14);border-color:rgba(255,255,255,0.2);color:#fff">⎯</button>
       </div>
     </div>
 
     <div class="call-stage" id="call-stage">
+      <iframe id="vdo-call-frame" class="hidden" allow="camera; microphone; autoplay; display-capture; fullscreen" style="position:absolute;inset:0;width:100%;height:100%;border:none;border-radius:20px;background:#062527;z-index:3"></iframe>
       <video id="remote-video" class="remote-video hidden" autoplay playsinline></video>
       <video id="local-video" class="local-video hidden" autoplay muted playsinline></video>
       <div id="call-avatar-wrap" style="text-align:center">

@@ -493,6 +493,42 @@ export async function updateUserProfileOwner(targetUid, { displayName, phoneNumb
   });
 }
 
+export async function verifyUserProfile(targetUid, { verified, reason = "" }) {
+  const owner = auth.currentUser;
+  const isVerified = Boolean(verified);
+  const cleanReason = String(reason || (isVerified ? "Officially verified by CodeBihin administration." : "Verification removed.")).trim().slice(0, 200);
+  const nowMs = Date.now();
+  const batch = writeBatch(db);
+  batch.update(doc(db, "users", targetUid), {
+    verified: isVerified,
+    verifiedReason: isVerified ? cleanReason : "",
+    verifiedByUid: owner.uid,
+    verifiedAt: serverTimestamp(),
+    verifiedAtMs: isVerified ? nowMs : 0,
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(
+    doc(db, "publicProfiles", targetUid),
+    {
+      uid: targetUid,
+      verified: isVerified,
+      verifiedReason: isVerified ? cleanReason : "",
+      verifiedByUid: owner.uid,
+      verifiedAt: serverTimestamp(),
+      verifiedAtMs: isVerified ? nowMs : 0,
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
+  await batch.commit();
+  await writeAuditLog({
+    action: isVerified ? "OWNER_VERIFIED_USER" : "OWNER_UNVERIFIED_USER",
+    targetUid,
+    reason: cleanReason,
+    metadata: { verified: isVerified },
+  });
+}
+
 export async function deleteUserAccount(targetUid, reason = "") {
   const owner = auth.currentUser;
   if (targetUid === owner.uid) throw new Error("Owner cannot delete their own account.");
@@ -696,6 +732,24 @@ export async function updateSystemSettings(settings) {
     appNotice: String(settings.appNotice || "").trim().slice(0, 500),
     updatedAt: serverTimestamp(),
   };
+  if (settings.contactEmail !== undefined) {
+    const email = String(settings.contactEmail || "").trim().slice(0, 160);
+    if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error("Enter a valid contact email address.");
+    payload.contactEmail = email;
+  }
+  if (settings.appWebsiteUrl !== undefined) {
+    const url = String(settings.appWebsiteUrl || "").trim().slice(0, 500);
+    if (url && (!/^https:\/\/[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(\/[^\s]*)?$/.test(url) || url.includes(".."))) {
+      throw new Error("Website URL must be a valid https:// domain URL.");
+    }
+    payload.appWebsiteUrl = url;
+  }
+  if (settings.aboutText !== undefined) {
+    payload.aboutText = String(settings.aboutText || "").trim().slice(0, 2000);
+  }
+  if (settings.privacyPolicyText !== undefined) {
+    payload.privacyPolicyText = String(settings.privacyPolicyText || "").trim().slice(0, 8000);
+  }
   await setDoc(doc(db, "systemSettings", "global"), payload, { merge: true });
   await mirrorPlatformFlagsToSupabase(payload).catch((e) => {
     console.warn("platform_flags mirror warning:", e);
@@ -1179,7 +1233,9 @@ export async function createOwnerVerifiedUser({
       if (sys.registrationEnabled === false) {
         throw new Error("Registration Availability is currently OFF in System Settings. Temporarily enable it to add a user.");
       }
-      expectedStatus = sys.requireApproval === false ? "APPROVED" : "PENDING_APPROVAL";
+      // Newly created Auth user always has emailVerified=false; create as PENDING_APPROVAL
+      // and immediately promote to APPROVED via primary Owner privileges below.
+      expectedStatus = "PENDING_APPROVAL";
     }
   } catch (e) {
     if (String(e.message || "").includes("Registration Availability")) throw e;

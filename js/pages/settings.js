@@ -29,6 +29,10 @@ function readFormValues() {
     ...out,
     appNotice: document.getElementById("opt-appNotice").value.trim(),
     maintenanceMessage: document.getElementById("opt-maintenanceMessage").value.trim(),
+    contactEmail: document.getElementById("opt-contactEmail")?.value.trim() || "",
+    appWebsiteUrl: document.getElementById("opt-appWebsiteUrl")?.value.trim() || "",
+    aboutText: document.getElementById("opt-aboutText")?.value.trim() || "",
+    privacyPolicyText: document.getElementById("opt-privacyPolicyText")?.value.trim() || "",
   };
 }
 
@@ -76,6 +80,10 @@ async function persistSettings(label = "System settings saved.") {
   document.getElementById("opt-mediaSharingEnabled").checked = data.mediaSharingEnabled !== false;
   document.getElementById("opt-appNotice").value = data.appNotice || "";
   document.getElementById("opt-maintenanceMessage").value = data.maintenanceMessage || "";
+  if (document.getElementById("opt-contactEmail")) document.getElementById("opt-contactEmail").value = data.contactEmail || "";
+  if (document.getElementById("opt-appWebsiteUrl")) document.getElementById("opt-appWebsiteUrl").value = data.appWebsiteUrl || "";
+  if (document.getElementById("opt-aboutText")) document.getElementById("opt-aboutText").value = data.aboutText || "";
+  if (document.getElementById("opt-privacyPolicyText")) document.getElementById("opt-privacyPolicyText").value = data.privacyPolicyText || "";
 
   KEYS.forEach((key) => {
     const el = document.getElementById(`opt-${key}`);
