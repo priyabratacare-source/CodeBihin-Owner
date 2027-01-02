@@ -659,7 +659,7 @@ async function saveScreen(newStatus) {
     });
 
     if (newStatus === "PUBLISHED" || newStatus === "DISABLED") {
-      const verId = `v${currentVersion}_${activeScreen.screenId}`;
+      const verId = `v${currentVersion}_${activeScreen.screenId}_${Date.now().toString(36)}`;
       await setDoc(doc(db, "ui_versions", verId), {
         versionId: verId,
         version: currentVersion,

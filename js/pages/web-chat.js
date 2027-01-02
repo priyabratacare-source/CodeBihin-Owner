@@ -24,6 +24,7 @@ import {
   increment,
   arrayUnion,
   arrayRemove,
+  writeBatch,
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { FIREBASE_CONFIG, AUTHORIZED_OWNER_EMAIL } from "../firebase-config.js";
 import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, uploadToSupabase, upsertLiveLocation, triggerEmergencyAlertInSupabase } from "../supabase-config.js";
@@ -40,6 +41,7 @@ let activeTab = "chats"; // "chats" | "status" | "groups" | "calls"
 let conversations = [];
 let groups = [];
 let statuses = [];
+const viewedStatusIds = new Set();
 let callHistory = [];
 let activeChat = null; // { kind: "dm"|"group", id, title, peerUid, sub }
 let lastMessages = [];
@@ -406,27 +408,45 @@ function startListeners() {
       recordPermError("groups", "", null);
       groups = snap.docs
         .map((d) => ({ id: d.id, ...d.data() }))
+        .filter((g) => g.deleted !== true)
         .sort((a, b) => (b.lastMessageAtMs || 0) - (a.lastMessageAtMs || 0));
       if (activeTab === "groups") renderList();
     },
     (err) => recordPermError("groups", "Groups", err)
   );
 
-  unsubStatuses = onSnapshot(
-    collection(db, "statuses"),
+  let statusOwn = [];
+  let statusShared = [];
+  const mergeStatuses = () => {
+    const now = Date.now();
+    const map = new Map();
+    [...statusOwn, ...statusShared].forEach((s) => {
+      if (s.deleted !== true && (!s.expiresAtMs || s.expiresAtMs > now)) map.set(s.id, s);
+    });
+    statuses = [...map.values()].sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+    const hasUnviewed = statuses.some((s) => s.uid !== currentUser.uid && !viewedStatusIds.has(s.id));
+    $("status-dot").classList.toggle("hidden", !hasUnviewed);
+    if (activeTab === "status") renderList();
+  };
+  const unsubStOwn = onSnapshot(
+    query(collection(db, "statuses"), where("uid", "==", currentUser.uid)),
     (snap) => {
       recordPermError("statuses", "", null);
-      const now = Date.now();
-      statuses = snap.docs
-        .map((d) => ({ id: d.id, ...d.data() }))
-        .filter((s) => !s.expiresAtMs || s.expiresAtMs > now)
-        .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
-      const hasUnviewed = statuses.some((s) => s.uid !== currentUser.uid && !(s.viewers || []).includes(currentUser.uid));
-      $("status-dot").classList.toggle("hidden", !hasUnviewed);
-      if (activeTab === "status") renderList();
+      statusOwn = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      mergeStatuses();
     },
     (err) => recordPermError("statuses", "Status", err)
   );
+  const unsubStShared = onSnapshot(
+    collection(db, "statusInbox", currentUser.uid, "items"),
+    (snap) => {
+      recordPermError("statuses", "", null);
+      statusShared = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      mergeStatuses();
+    },
+    (err) => recordPermError("statuses", "Status", err)
+  );
+  unsubStatuses = () => { unsubStOwn(); unsubStShared(); };
 
   let callsIn = [];
   let callsOut = [];
@@ -495,7 +515,7 @@ function renderList() {
       html += `<div style="padding:26px 18px;text-align:center;color:var(--muted);font-size:13px">No recent status updates yet.</div>`;
     } else {
       for (const [uid, items] of byUser.entries()) {
-        const unviewed = items.some((x) => !(x.viewers || []).includes(currentUser.uid));
+        const unviewed = items.some((x) => !viewedStatusIds.has(x.id));
         const name = items[0].displayName || "CodeBihin User";
         html += `
           <div class="chat-row" data-status-uid="${esc(uid)}">
@@ -723,7 +743,7 @@ function renderMessages(msgs) {
     b.onclick = async () => {
       try {
         await updateDoc(doc(db, "groups", activeChat.id, "messages", b.dataset.del), {
-          deletedForEveryone: true, text: "This message was deleted", mediaUrl: "",
+          deletedForEveryone: true, text: "This message was deleted", mediaUrl: "", latitude: null, longitude: null,
         });
       } catch (err) { toast(humanPermError("Delete message", err), "error"); }
     };
@@ -1007,8 +1027,14 @@ async function openCallScreen({ callId, peerUid, peerName, isVideo, isIncoming }
       $("local-video").srcObject = scr; $("local-video").classList.remove("hidden");
     } catch {}
   };
+  let currentCallStatus = "RINGING";
   $("call-end-btn").onclick = async () => {
-    await updateDoc(doc(db, "calls", callId), { status: isIncoming ? "REJECTED" : "ENDED", updatedAtMs: Date.now() }).catch(() => {});
+    const nextStatus = isIncoming && currentCallStatus === "RINGING" ? "REJECTED" : "ENDED";
+    try {
+      await updateDoc(doc(db, "calls", callId), { status: nextStatus, updatedAtMs: Date.now() });
+    } catch (err) {
+      toast(humanPermError("End Call", err), "error");
+    }
     cleanupCall();
   };
 
@@ -1016,9 +1042,10 @@ async function openCallScreen({ callId, peerUid, peerName, isVideo, isIncoming }
   unsubActiveCall = onSnapshot(doc(db, "calls", callId), async (snap) => {
     const data = snap.data();
     if (!data) return;
+    currentCallStatus = data.status || currentCallStatus;
     $("call-status-label").textContent = data.status === "CONNECTED" ? "Connected" : data.status;
     if (data.status === "CONNECTED") startCallTimer();
-    if (data.status === "ENDED" || data.status === "REJECTED") { cleanupCall(); return; }
+    if (["ENDED", "REJECTED", "CANCELLED", "MISSED", "BUSY"].includes(data.status)) { cleanupCall(); return; }
     if (!isIncoming && data.answer && pc && !pc.currentRemoteDescription) {
       await pc.setRemoteDescription(new RTCSessionDescription(data.answer)).catch(() => {});
     }
@@ -1035,8 +1062,10 @@ async function openCallScreen({ callId, peerUid, peerName, isVideo, isIncoming }
         await pc.setRemoteDescription(new RTCSessionDescription(offer));
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
+        currentCallStatus = "CONNECTED";
         await updateDoc(doc(db, "calls", callId), { answer: { type: answer.type, sdp: answer.sdp }, status: "CONNECTED", updatedAtMs: Date.now() });
       } else {
+        currentCallStatus = "CONNECTED";
         await updateDoc(doc(db, "calls", callId), { status: "CONNECTED", updatedAtMs: Date.now() });
       }
       startCallTimer();
@@ -1126,15 +1155,33 @@ function openPostStatusModal() {
       resEl.textContent = `Search failed: ${err.message}`;
     }
   };
+  const postStatusWithInbox = async (payload) => {
+    const sRef = doc(collection(db, "statuses"));
+    await setDoc(sRef, payload);
+    const blocked = new Set();
+    try {
+      const bSnap = await getDocs(query(collection(db, "userBlocks"), where("blockerUid", "==", currentUser.uid)));
+      bSnap.docs.forEach((d) => {
+        if (d.data()?.active === true && d.data()?.blockedUid) blocked.add(d.data().blockedUid);
+      });
+    } catch {}
+    try {
+      const pSnap = await getDocs(query(collection(db, "publicProfiles"), where("accountStatus", "==", "APPROVED")));
+      const targets = [...new Set(pSnap.docs.map((d) => d.id).filter((id) => id && id !== currentUser.uid && !blocked.has(id)))];
+      await Promise.allSettled(
+        targets.map((viewerUid) => setDoc(doc(db, "statusInbox", viewerUid, "items", sRef.id), payload))
+      );
+    } catch {}
+  };
   const musicFields = () => chosenMusic || { musicTitle: "", musicArtist: "", musicUrl: "" };
   $("st-post-text").onclick = async () => {
     const text = $("st-text").value.trim();
     if (!text) return toast("Enter status text.", "error");
     try {
       const now = Date.now();
-      await addDoc(collection(db, "statuses"), {
+      await postStatusWithInbox({
         uid: currentUser.uid, displayName: myProfile?.displayName || "User", type: "TEXT",
-        text, bgColor: chosenBg, mediaUrl: "", ...musicFields(), viewers: [currentUser.uid], createdAtMs: now, expiresAtMs: now + 86400000,
+        text, bgColor: chosenBg, mediaUrl: "", ...musicFields(), createdAtMs: now, expiresAtMs: now + 86400000,
       });
       $("modal-bg").classList.add("hidden");
       toast("Status posted!", "success");
@@ -1148,9 +1195,9 @@ function openPostStatusModal() {
       const up = await uploadToSupabase("chat-media", `status_${currentUser.uid}`, file);
       await registerMediaInFirebase(up, "chat-media", file.type);
       const now = Date.now();
-      await addDoc(collection(db, "statuses"), {
+      await postStatusWithInbox({
         uid: currentUser.uid, displayName: myProfile?.displayName || "User", type: "IMAGE",
-        text: $("st-text").value.trim(), bgColor: chosenBg, mediaUrl: up.publicUrl, ...musicFields(), viewers: [currentUser.uid], createdAtMs: now, expiresAtMs: now + 86400000,
+        text: $("st-text").value.trim(), bgColor: chosenBg, mediaUrl: up.publicUrl, ...musicFields(), createdAtMs: now, expiresAtMs: now + 86400000,
       });
       $("modal-bg").classList.add("hidden");
       toast("Photo status posted!", "success");
@@ -1176,7 +1223,17 @@ function showStoryAt(idx) {
   $("story-name").textContent = s.displayName || "User";
   $("story-avatar").textContent = (s.displayName || "U").slice(0, 1).toUpperCase();
   $("story-time").textContent = fmtTime(s.createdAtMs);
-  $("story-views").textContent = `👁️ ${(s.viewers || []).length} views${s.musicTitle ? ` • 🎵 ${s.musicTitle}` : ""}`;
+  const musicSuffix = s.musicTitle ? ` • 🎵 ${s.musicTitle}` : "";
+  $("story-views").textContent = s.uid === currentUser.uid ? `👁️ … views${musicSuffix}` : musicSuffix.slice(3);
+  if (s.uid === currentUser.uid) {
+    getDocs(query(collection(db, "statuses", s.id, "viewers"), where("authorUid", "==", currentUser.uid)))
+      .then((vs) => {
+        if (storyQueue[storyIndex]?.id === s.id) {
+          $("story-views").textContent = `👁️ ${vs.size} views${musicSuffix}`;
+        }
+      })
+      .catch(() => {});
+  }
   $("story-delete").classList.toggle("hidden", s.uid !== currentUser.uid);
   const captionOverlay = s.text ? `<div style="position:relative;z-index:2;background:${s.mediaUrl ? "rgba(0,0,0,0.48)" : "transparent"};padding:12px 16px;border-radius:14px">${esc(s.text)}</div>` : "";
   $("story-content").innerHTML = s.type === "IMAGE" && s.mediaUrl
@@ -1190,13 +1247,18 @@ function showStoryAt(idx) {
   $("story-delete").onclick = async () => {
     try {
       stopStoryAudio();
-      await deleteDoc(doc(db, "statuses", s.id));
+      await updateDoc(doc(db, "statuses", s.id), { deleted: true });
       $("story-overlay").classList.add("hidden");
       toast("Status deleted.", "success");
     } catch (err) { toast(humanPermError("Delete Status", err), "error"); }
   };
-  if (s.uid !== currentUser.uid && !(s.viewers || []).includes(currentUser.uid)) {
-    updateDoc(doc(db, "statuses", s.id), { viewers: arrayUnion(currentUser.uid) }).catch(() => {});
+  if (s.uid !== currentUser.uid && !viewedStatusIds.has(s.id)) {
+    viewedStatusIds.add(s.id);
+    setDoc(doc(db, "statuses", s.id, "viewers", currentUser.uid), {
+      viewerUid: currentUser.uid,
+      authorUid: s.uid,
+      viewedAtMs: Date.now(),
+    }).catch(() => {});
   }
   let pct = 0;
   $("story-progress-fill").style.width = "0%";
@@ -1410,8 +1472,10 @@ async function renderGroupInfoModal() {
           } else if (btn.dataset.act === "mod") {
             await updateDoc(doc(db, "groups", gid, "members", tUid), { role: btn.dataset.cur === "1" ? "MEMBER" : "MODERATOR", restricted: false });
           } else if (btn.dataset.act === "remove") {
-            await updateDoc(doc(db, "groups", gid), { memberIds: arrayRemove(tUid), memberCount: increment(-1), updatedAt: serverTimestamp() });
-            await deleteDoc(doc(db, "groups", gid, "members", tUid));
+            const rb = writeBatch(db);
+            rb.update(doc(db, "groups", gid), { memberIds: arrayRemove(tUid), memberCount: increment(-1), lastMemberOpUid: tUid, updatedAt: serverTimestamp() });
+            rb.delete(doc(db, "groups", gid, "members", tUid));
+            await rb.commit();
           }
           renderGroupInfoModal();
         } catch (err) { toast(humanPermError("Group action", err), "error"); }
@@ -1429,7 +1493,9 @@ async function renderGroupInfoModal() {
   if ($("g-copy-invite")) {
     $("g-copy-invite").onclick = async () => {
       try {
-        const token = Math.random().toString(36).slice(2, 14);
+        const bytes = new Uint8Array(8);
+        crypto.getRandomValues(bytes);
+        const token = [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
         await setDoc(doc(db, "groups", gid, "invitations", token), { token, active: true, maxUses: 0, useCount: 0, createdBy: currentUser.uid, createdAtMs: Date.now() });
         const link = `https://codebihin.in/join/${gid}?token=${token}`;
         navigator.clipboard?.writeText(link);
@@ -1452,10 +1518,13 @@ async function renderGroupInfoModal() {
         $("modal-body").querySelectorAll(".add-u").forEach((r) => {
           r.onclick = async () => {
             try {
-              await setDoc(doc(db, "groups", gid, "members", r.dataset.uid), {
-                userId: r.dataset.uid, displayName: r.dataset.name, photoUrl: "", role: "MEMBER", status: "ACTIVE", muted: false, restricted: false, joinedAtMs: Date.now(),
+              const targetUid = r.dataset.uid;
+              const batch = writeBatch(db);
+              batch.set(doc(db, "groups", gid, "members", targetUid), {
+                userId: targetUid, displayName: r.dataset.name, photoUrl: "", role: "MEMBER", status: "ACTIVE", muted: false, restricted: false, joinedAtMs: Date.now(),
               });
-              await updateDoc(doc(db, "groups", gid), { memberIds: arrayUnion(r.dataset.uid), memberCount: increment(1), updatedAt: serverTimestamp() });
+              batch.update(doc(db, "groups", gid), { memberIds: arrayUnion(targetUid), memberCount: increment(1), lastMemberOpUid: targetUid, updatedAt: serverTimestamp() });
+              await batch.commit();
               toast("Member added!", "success");
               renderGroupInfoModal();
             } catch (err) { toast(humanPermError("Add Member", err), "error"); }
@@ -1467,8 +1536,10 @@ async function renderGroupInfoModal() {
   $("g-exit").onclick = async () => {
     if (!confirm("Exit this group?")) return;
     try {
-      await updateDoc(doc(db, "groups", gid), { memberIds: arrayRemove(currentUser.uid), memberCount: increment(-1), updatedAt: serverTimestamp() });
-      await deleteDoc(doc(db, "groups", gid, "members", currentUser.uid));
+      const eb = writeBatch(db);
+      eb.update(doc(db, "groups", gid), { memberIds: arrayRemove(currentUser.uid), memberCount: increment(-1), updatedAt: serverTimestamp() });
+      eb.delete(doc(db, "groups", gid, "members", currentUser.uid));
+      await eb.commit();
       $("modal-bg").classList.add("hidden");
       activeChat = null;
       $("messages").innerHTML = `<div class="empty-chat"><p>You exited the group.</p></div>`;
@@ -1484,7 +1555,7 @@ async function renderGroupInfoModal() {
     $("g-delete").onclick = async () => {
       if (!confirm("Permanently delete this group for ALL members?")) return;
       try {
-        await deleteDoc(doc(db, "groups", gid));
+        await updateDoc(doc(db, "groups", gid), { deleted: true, updatedAt: serverTimestamp() });
         $("modal-bg").classList.add("hidden");
         activeChat = null;
         $("messages").innerHTML = `<div class="empty-chat"><p>Group deleted permanently.</p></div>`;
@@ -1568,22 +1639,31 @@ async function openNewGroupModal() {
     if (!name) return toast("Enter a group name.", "error");
     try {
       const picked = [...document.querySelectorAll(".g-pick:checked")].map((el) => ({ uid: el.value, name: el.dataset.name }));
-      const memberIds = [...new Set([currentUser.uid, ...picked.map((p) => p.uid)])];
       const gRef = doc(collection(db, "groups"));
       const now = Date.now();
-      await setDoc(gRef, {
+      const createBatch = writeBatch(db);
+      createBatch.set(gRef, {
         groupId: gRef.id, name: name.slice(0, 100), description: $("g-desc").value.trim().slice(0, 1000), photoUrl: "", ownerId: currentUser.uid,
-        privacy: "PRIVATE", memberIds, memberCount: memberIds.length, messagePermission: "EVERYONE",
+        privacy: "PRIVATE", memberIds: [currentUser.uid], memberCount: 1, messagePermission: "EVERYONE",
         infoPermission: "ADMINS_ONLY", inviteLinkEnabled: true, requireJoinApproval: false,
         lastMessagePreview: "Group created", lastSenderName: String(myProfile?.displayName || "Owner").slice(0, 100), lastMessageAtMs: now, createdAtMs: now, updatedAt: serverTimestamp(),
       });
-      await setDoc(doc(db, "groups", gRef.id, "members", currentUser.uid), { userId: currentUser.uid, displayName: String(myProfile?.displayName || "Owner").slice(0, 100), photoUrl: "", role: "OWNER", status: "ACTIVE", muted: false, restricted: false, joinedAtMs: now });
+      createBatch.set(doc(db, "groups", gRef.id, "members", currentUser.uid), { userId: currentUser.uid, displayName: String(myProfile?.displayName || "Owner").slice(0, 100), photoUrl: "", role: "OWNER", status: "ACTIVE", muted: false, restricted: false, joinedAtMs: now });
+      await createBatch.commit();
+      let addedCount = 1;
       for (const p of picked) {
-        await setDoc(doc(db, "groups", gRef.id, "members", p.uid), { userId: p.uid, displayName: String(p.name || "User").slice(0, 100), photoUrl: "", role: "MEMBER", status: "ACTIVE", muted: false, restricted: false, joinedAtMs: now });
+        if (!p.uid || p.uid === currentUser.uid) continue;
+        try {
+          const mb = writeBatch(db);
+          mb.set(doc(db, "groups", gRef.id, "members", p.uid), { userId: p.uid, displayName: String(p.name || "User").slice(0, 100), photoUrl: "", role: "MEMBER", status: "ACTIVE", muted: false, restricted: false, joinedAtMs: Date.now() });
+          mb.update(gRef, { memberIds: arrayUnion(p.uid), memberCount: increment(1), lastMemberOpUid: p.uid, updatedAt: serverTimestamp() });
+          await mb.commit();
+          addedCount++;
+        } catch (err) { console.warn("Skipping member add:", p.uid, err.message); }
       }
       $("modal-bg").classList.add("hidden");
       setTab("groups");
-      openChat({ kind: "group", id: gRef.id, title: name, sub: `${memberIds.length} members` });
+      openChat({ kind: "group", id: gRef.id, title: name, sub: `${addedCount} members` });
       toast("Group created!", "success");
     } catch (err) {
       recordPermError("newGroup", "Create Group", err);
